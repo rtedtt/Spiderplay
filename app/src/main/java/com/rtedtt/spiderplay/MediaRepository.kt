@@ -19,13 +19,97 @@ data class MediaItemModel(
     val isVideo: Boolean,
     val albumArtUri: Uri?,
     val dateAdded: Long
-)
+) {
+    val uniqueKey: String get() = "${if (isVideo) "V" else "A"}_$id"
+}
+
+enum class SortOption(val label: String) {
+    NEWEST("الأحدث أولاً"),
+    OLDEST("الأقدم أولاً"),
+    NAME_ASC("الاسم (أ - ي)"),
+    SIZE_DESC("الأكبر حجماً"),
+    DURATION_DESC("الأطول مدة")
+}
+
+class SpiderPrefsManager(context: Context) {
+    private val prefs = context.getSharedPreferences("spiderplay_v2_prefs", Context.MODE_PRIVATE)
+
+    fun getFavorites(): Set<String> =
+        prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet()
+
+    fun toggleFavorite(key: String): Set<String> {
+        val current = getFavorites().toMutableSet()
+        if (current.contains(key)) current.remove(key) else current.add(key)
+        prefs.edit().putStringSet("favorites", current).apply()
+        return current
+    }
+
+    fun getHiddenKeys(): Set<String> =
+        prefs.getStringSet("vault_hidden", emptySet())?.toSet() ?: emptySet()
+
+    fun toggleHidden(key: String): Set<String> {
+        val current = getHiddenKeys().toMutableSet()
+        if (current.contains(key)) current.remove(key) else current.add(key)
+        prefs.edit().putStringSet("vault_hidden", current).apply()
+        return current
+    }
+
+    fun getVaultPin(): String? = prefs.getString("vault_pin", null)
+
+    fun setVaultPin(pin: String) {
+        prefs.edit().putString("vault_pin", pin).apply()
+    }
+
+    fun getHistoryKeys(): List<String> {
+        val raw = prefs.getString("history_keys", "") ?: ""
+        return if (raw.isBlank()) emptyList() else raw.split("|").filter { it.isNotBlank() }
+    }
+
+    fun addHistory(key: String): List<String> {
+        val list = getHistoryKeys().toMutableList()
+        list.remove(key)
+        list.add(0, key)
+        val trimmed = list.take(40)
+        prefs.edit().putString("history_keys", trimmed.joinToString("|")).apply()
+        return trimmed
+    }
+
+    fun saveResumePosition(key: String, positionMs: Long) {
+        if (positionMs > 3000L) {
+            prefs.edit().putLong("resume_$key", positionMs).apply()
+        }
+    }
+
+    fun getResumePosition(key: String): Long =
+        prefs.getLong("resume_$key", 0L)
+
+    fun isGridView(): Boolean = prefs.getBoolean("is_grid_view", false)
+
+    fun setGridView(grid: Boolean) {
+        prefs.edit().putBoolean("is_grid_view", grid).apply()
+    }
+
+    fun getSortOption(): SortOption {
+        val name = prefs.getString("sort_option", SortOption.NEWEST.name) ?: SortOption.NEWEST.name
+        return runCatching { SortOption.valueOf(name) }.getOrDefault(SortOption.NEWEST)
+    }
+
+    fun setSortOption(option: SortOption) {
+        prefs.edit().putString("sort_option", option.name).apply()
+    }
+
+    fun getThemeName(): String =
+        prefs.getString("layout_theme", "VISION_GLASS") ?: "VISION_GLASS"
+
+    fun setThemeName(name: String) {
+        prefs.edit().putString("layout_theme", name).apply()
+    }
+}
 
 suspend fun loadDeviceMedia(context: Context): List<MediaItemModel> = withContext(Dispatchers.IO) {
-    val result = mutableListOf<MediaItemModel>()
+    val result = ArrayList<MediaItemModel>(256)
     val resolver = context.contentResolver
 
-    // 1. جلب الفيديوهات من ذاكرة الهاتف
     val videoProjection = arrayOf(
         MediaStore.Video.Media._ID,
         MediaStore.Video.Media.TITLE,
@@ -78,7 +162,6 @@ suspend fun loadDeviceMedia(context: Context): List<MediaItemModel> = withContex
         }
     }
 
-    // 2. جلب الصوتيات والموسيقى من ذاكرة الهاتف
     val audioProjection = arrayOf(
         MediaStore.Audio.Media._ID,
         MediaStore.Audio.Media.TITLE,
