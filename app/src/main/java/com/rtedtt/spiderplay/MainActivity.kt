@@ -419,7 +419,8 @@ fun SpiderPlayApp(onVideoStateChanged: (Boolean) -> Unit) {
                         }
                     }
 
-                    val recentVideos = remember(allMedia) { allMedia.filter { it.isVideo }.take(10) }
+                                        val recentVideos = allMedia.filter { it.isVideo }.take(10)
+                                        
                     if (recentVideos.isNotEmpty() && selectedTab in listOf(0, 1) && searchQuery.isBlank()) {
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
