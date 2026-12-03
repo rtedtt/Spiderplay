@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_favorites_short">المفضلة</string>
+    <string name="shortcut_favorites_long">فتح المفضلة</string>
+    <string name="shortcut_music_short">الموسيقى</string>
+    <string name="shortcut_music_long">فتح قسم الموسيقى</string>
+    <string name="shortcut_last_short">آخر تشغيل</string>
+    <string name="shortcut_last_long">تشغيل آخر ملف</string>
+    <string name="widget_description">ويدجت SpiderPlay الزجاجي</string>
+    <string name="widget_idle_title">SpiderPlay</string>
+</resources>
