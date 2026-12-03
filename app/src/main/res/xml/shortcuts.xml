@@ -1,1 +1,42 @@
-ىلعلا
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="spider_favorites"
+        android:enabled="true"
+        android:icon="@drawable/ic_spiderplay_icon"
+        android:shortcutShortLabel="@string/shortcut_favorites_short"
+        android:shortcutLongLabel="@string/shortcut_favorites_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.rtedtt.spiderplay.MainActivity"
+            android:targetPackage="com.rtedtt.spiderplay">
+            <extra android:name="spider_shortcut" android:value="favorites" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="spider_music"
+        android:enabled="true"
+        android:icon="@drawable/ic_spiderplay_icon"
+        android:shortcutShortLabel="@string/shortcut_music_short"
+        android:shortcutLongLabel="@string/shortcut_music_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.rtedtt.spiderplay.MainActivity"
+            android:targetPackage="com.rtedtt.spiderplay">
+            <extra android:name="spider_shortcut" android:value="music" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="spider_last"
+        android:enabled="true"
+        android:icon="@drawable/ic_spiderplay_icon"
+        android:shortcutShortLabel="@string/shortcut_last_short"
+        android:shortcutLongLabel="@string/shortcut_last_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.rtedtt.spiderplay.MainActivity"
+            android:targetPackage="com.rtedtt.spiderplay">
+            <extra android:name="spider_shortcut" android:value="last" />
+        </intent>
+    </shortcut>
+</shortcuts>
