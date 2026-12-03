@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -18,16 +21,37 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      # المفتاح الدائم: لو الملف موجود في الريبو (وهو موجود) لا يتم لمسه أبداً.
+      # لو اتمسح بالغلط يتم توليده بنفس البيانات الثابتة ثم رفعه للريبو
+      # عشان كل البناءات القادمة تستخدم نفس الشهادة بالضبط.
+      - name: Ensure permanent signing key
+        run: |
+          if [ ! -f spiderplay-release.jks ]; then
+            echo "Keystore missing -> generating once and committing it to the repo"
+            keytool -genkeypair -keystore spiderplay-release.jks -storetype PKCS12 \
+              -alias spiderplay -keyalg RSA -keysize 2048 -validity 36500 \
+              -storepass 'SpiderPlay@2026' -keypass 'SpiderPlay@2026' \
+              -dname "CN=SpiderPlay, OU=RTEDTT, O=SpiderPlay, L=Cairo, ST=Cairo, C=EG"
+            git config user.name "spiderplay-bot"
+            git config user.email "spiderplay-bot@users.noreply.github.com"
+            git add spiderplay-release.jks
+            git commit -m "chore: add permanent signing keystore [skip ci]"
+            git push
+          else
+            echo "Permanent keystore found - reusing it"
+          fi
+          keytool -list -keystore spiderplay-release.jks -storepass 'SpiderPlay@2026' | tail -n 3
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Build signed Release APK
+        run: gradle assembleRelease --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: SpiderPlay-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/release/app-release.apk
