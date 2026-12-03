@@ -2,168 +2,245 @@ package com.rtedtt.spiderplay
 
 import android.Manifest
 import android.app.PictureInPictureParams
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.speech.RecognizerIntent
 import android.util.Rational
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     var isVideoActive: Boolean = false
+    private var pendingShortcut by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        pendingShortcut = intent?.getStringExtra("spider_shortcut")
         setContent {
             SpiderPlayApp(
+                shortcut = pendingShortcut,
+                onShortcutConsumed = { pendingShortcut = null },
                 onVideoStateChanged = { active -> isVideoActive = active }
             )
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingShortcut = intent.getStringExtra("spider_shortcut")
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (isVideoActive) {
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(16, 9))
-                .build()
-            enterPictureInPictureMode(params)
+            runCatching {
+                enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
+            }
         }
     }
 }
 
-@OptIn(UnstableApi::class)
-@Composable
-fun SpiderPlayApp(onVideoStateChanged: (Boolean) -> Unit) {
-    val context = LocalContext.current
-    val prefs = remember { SpiderPrefsManager(context) }
+data class PendingOp(val kind: Int, val items: List<MediaItemModel>, val newName: String? = null) // 0 rename, 1 delete
 
+fun toExo(m: MediaItemModel): MediaItem = MediaItem.Builder()
+    .setUri(m.uri)
+    .setMediaId(m.uniqueKey)
+    .setMediaMetadata(MediaMetadata.Builder().setTitle(m.title).setArtist(m.subtitle).build())
+    .build()
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SpiderPlayApp(
+    shortcut: String?,
+    onShortcutConsumed: () -> Unit,
+    onVideoStateChanged: (Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { SpiderPrefsManager(context) }
+    fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+
+    // ───────── الإعدادات والثيم ─────────
+    var themeName by remember { mutableStateOf(prefs.getThemeName()) }
+    var accentName by remember { mutableStateOf(prefs.getAccentName()) }
+    var saverManual by remember { mutableStateOf(prefs.getBool("battery_saver", false)) }
+    var hapticsOn by remember { mutableStateOf(prefs.getBool("haptics", true)) }
+    var shakeOn by remember { mutableStateOf(prefs.getBool("shake_skip", false)) }
+    var skipSilence by remember { mutableStateOf(prefs.getBool("skip_silence", false)) }
+    var crossfadeSec by remember { mutableIntStateOf(prefs.getInt("crossfade_sec", 0)) }
+    var treeMode by remember { mutableStateOf(prefs.getBool("tree_view", false)) }
+    val battery by rememberBatteryInfo()
+    val saverActive = saverManual || (battery.level < 20 && !battery.charging)
+    val theme = remember(themeName) { runCatching { SpiderLayoutTheme.valueOf(themeName) }.getOrDefault(SpiderLayoutTheme.VISION_GLASS) }
+    val accent = remember(accentName) { runCatching { AccentOption.valueOf(accentName) }.getOrDefault(AccentOption.SPIDER_CRIMSON) }
+    val spiderSettings = SpiderSettings(theme, accent, saverActive, hapticsOn)
+
+    // ───────── الصلاحيات ─────────
     val requiredPermissions = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
-        } else {
-            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
+            Build.VERSION.SDK_INT <= 28 -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
     }
-
     var hasPermission by remember {
-        mutableStateOf(
-            requiredPermissions.all {
-                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
-            }
-        )
+        mutableStateOf(requiredPermissions.any { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED })
     }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { grants ->
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         hasPermission = grants.values.any { it }
     }
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) { if (!hasPermission) permissionLauncher.launch(requiredPermissions) }
 
-    LaunchedEffect(Unit) {
-        if (!hasPermission) {
-            permissionLauncher.launch(requiredPermissions)
-        }
-    }
-
+    // ───────── بيانات المكتبة ─────────
+    var rawMedia by remember { mutableStateOf<List<MediaItemModel>>(emptyList()) }
+    var metaOverrides by remember { mutableStateOf(prefs.getMetaOverrides()) }
     var allMedia by remember { mutableStateOf<List<MediaItemModel>>(emptyList()) }
+    var visibleMedia by remember { mutableStateOf<List<MediaItemModel>>(emptyList()) }
+    var filteredMedia by remember { mutableStateOf<List<MediaItemModel>>(emptyList()) }
+    var folderGroups by remember { mutableStateOf<List<FolderGroup>>(emptyList()) }
+    var treeListing by remember { mutableStateOf(TreeListing(emptyList(), emptyList())) }
     var isLoading by remember { mutableStateOf(false) }
+    var isRefreshing by remember { mutableStateOf(false) }
 
-    // التبويبات: 0=الكل, 1=فيديو, 2=موسيقى, 3=المجلدات, 4=المفضلة, 5=السجل, 6=الخزنة
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var tab by remember { mutableStateOf(LibTab.ALL) }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
+    var treeDir by remember { mutableStateOf(storageRoot()) }
+    var selectedPlaylist by remember { mutableStateOf<String?>(null) }
+    var searchInput by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
 
-    // حالات المميزات المحفوظة
     var favorites by remember { mutableStateOf(prefs.getFavorites()) }
     var hiddenKeys by remember { mutableStateOf(prefs.getHiddenKeys()) }
+    var hiddenFolders by remember { mutableStateOf(prefs.getHiddenFolders()) }
     var historyKeys by remember { mutableStateOf(prefs.getHistoryKeys()) }
+    var playlists by remember { mutableStateOf<Map<String, List<String>>>(prefs.getPlaylists()) }
+    var playCounts by remember { mutableStateOf(prefs.getPlayCounts()) }
+    var listenMs by remember { mutableLongStateOf(prefs.getTotalListenMs()) }
     var isGridView by remember { mutableStateOf(prefs.isGridView()) }
     var sortOption by remember { mutableStateOf(prefs.getSortOption()) }
     var isVaultUnlocked by remember { mutableStateOf(false) }
-    var showVaultPinDialog by remember { mutableStateOf(false) }
-    var showSortMenu by remember { mutableStateOf(false) }
-    var showThemeDialog by remember { mutableStateOf(false) }
+    var selectedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val selectionMode = selectedKeys.isNotEmpty()
 
-    LaunchedEffect(hasPermission) {
-        if (hasPermission) {
-            isLoading = true
-            allMedia = loadDeviceMedia(context)
+    fun reloadMedia() {
+        scope.launch {
+            if (rawMedia.isEmpty()) isLoading = true
+            rawMedia = loadDeviceMedia(context)
             isLoading = false
+            isRefreshing = false
         }
     }
+    LaunchedEffect(hasPermission) { if (hasPermission) reloadMedia() }
+    LaunchedEffect(rawMedia, metaOverrides) { allMedia = applyOverrides(rawMedia, metaOverrides) }
+    val byKey = remember(allMedia) { allMedia.associateBy { it.uniqueKey } }
+    val byKeyState by rememberUpdatedState(byKey)
 
-    val exoPlayer = remember {
-        ExoPlayer.Builder(context).build()
+    LaunchedEffect(searchInput) { delay(200); searchQuery = searchInput }
+
+    LaunchedEffect(allMedia, hiddenKeys, hiddenFolders) {
+        visibleMedia = withContext(Dispatchers.Default) {
+            allMedia.filter { !hiddenKeys.contains(it.uniqueKey) && !(it.parentDir.isNotEmpty() && hiddenFolders.contains(it.parentDir)) }
+        }
+        folderGroups = groupFolders(allMedia, hiddenKeys, hiddenFolders)
     }
-    DisposableEffect(Unit) {
-        onDispose { exoPlayer.release() }
+    LaunchedEffect(allMedia, tab, selectedFolder, searchQuery, favorites, hiddenKeys, hiddenFolders, historyKeys, sortOption, playCounts, playlists, selectedPlaylist) {
+        filteredMedia = runLibraryQuery(
+            allMedia,
+            LibraryQuery(
+                tab, selectedFolder, searchQuery, favorites, hiddenKeys, hiddenFolders, historyKeys, sortOption, playCounts,
+                if (tab == LibTab.PLAYLISTS) selectedPlaylist?.let { playlists[it] } ?: emptyList() else null
+            )
+        )
+    }
+    LaunchedEffect(allMedia, treeDir, hiddenKeys, hiddenFolders, tab, treeMode) {
+        if (tab == LibTab.FOLDERS && treeMode) treeListing = buildTreeListing(allMedia, treeDir, hiddenKeys, hiddenFolders)
     }
 
-    // Equalizer & LoudnessEnhancer
+    fun reloadFromPrefs() {
+        themeName = prefs.getThemeName(); accentName = prefs.getAccentName()
+        saverManual = prefs.getBool("battery_saver", false); hapticsOn = prefs.getBool("haptics", true)
+        shakeOn = prefs.getBool("shake_skip", false); skipSilence = prefs.getBool("skip_silence", false)
+        crossfadeSec = prefs.getInt("crossfade_sec", 0); treeMode = prefs.getBool("tree_view", false)
+        favorites = prefs.getFavorites(); hiddenKeys = prefs.getHiddenKeys(); hiddenFolders = prefs.getHiddenFolders()
+        historyKeys = prefs.getHistoryKeys(); playlists = prefs.getPlaylists(); playCounts = prefs.getPlayCounts()
+        listenMs = prefs.getTotalListenMs(); isGridView = prefs.isGridView(); sortOption = prefs.getSortOption()
+        metaOverrides = prefs.getMetaOverrides()
+    }
+
+    // ───────── المشغل ─────────
+    val exoPlayer = remember { PlayerHolder.get(context) }
+    var currentItem by remember { mutableStateOf<MediaItemModel?>(null) }
+    var showVideoOverlay by remember { mutableStateOf(false) }
+    var showFullAudio by remember { mutableStateOf(false) }
+    var showDrive by remember { mutableStateOf(false) }
+    var isMvVideoVisible by remember { mutableStateOf(true) }
+    var isPlaying by remember { mutableStateOf(exoPlayer.isPlaying) }
+    var currentPos by remember { mutableLongStateOf(exoPlayer.currentPosition.coerceAtLeast(0L)) }
+    var duration by remember { mutableLongStateOf(exoPlayer.duration.coerceAtLeast(0L)) }
+    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var lastTransitionAt by remember { mutableLongStateOf(0L) }
+
+    // معادل الصوت
     var equalizer by remember { mutableStateOf<Equalizer?>(null) }
     var loudnessEnhancer by remember { mutableStateOf<LoudnessEnhancer?>(null) }
     var eqBands by remember { mutableStateOf(listOf(0.5f, 0.5f, 0.5f, 0.5f, 0.5f)) }
     var loudnessGain by remember { mutableFloatStateOf(0f) }
-    var showEqSheet by remember { mutableStateOf(false) }
-
-    // مؤقت النوم
     var sleepRemainingMin by remember { mutableStateOf<Int?>(null) }
-    var showSleepDialog by remember { mutableStateOf(false) }
 
-    var currentItem by remember { mutableStateOf<MediaItemModel?>(null) }
-    var showVideoOverlay by remember { mutableStateOf(false) }
-    var showFullAudio by remember { mutableStateOf(false) }
-    var isMvVideoVisible by remember { mutableStateOf(true) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var currentPos by remember { mutableLongStateOf(0L) }
-    var duration by remember { mutableLongStateOf(0L) }
-    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
-
-    // ربط معادل الصوت بجلسة الصوت
-    LaunchedEffect(currentItem) {
+    LaunchedEffect(currentItem?.uniqueKey) {
         if (currentItem != null && equalizer == null) {
             runCatching {
-                val sessionId = exoPlayer.audioSessionId
-                if (sessionId != 0) {
-                    equalizer = Equalizer(0, sessionId).apply { enabled = true }
-                    loudnessEnhancer = LoudnessEnhancer(sessionId).apply { enabled = true }
+                val sid = exoPlayer.audioSessionId
+                if (sid != 0) {
+                    equalizer = Equalizer(0, sid).apply { enabled = true }
+                    loudnessEnhancer = LoudnessEnhancer(sid).apply { enabled = true }
                 }
             }
         }
@@ -174,883 +251,589 @@ fun SpiderPlayApp(onVideoStateChanged: (Boolean) -> Unit) {
             runCatching { loudnessEnhancer?.release() }
         }
     }
+    LaunchedEffect(skipSilence) { exoPlayer.skipSilenceEnabled = skipSilence }
+    LaunchedEffect(crossfadeSec) { if (crossfadeSec == 0) exoPlayer.volume = 1f }
 
-    // مؤقت النوم التنازلي
     LaunchedEffect(sleepRemainingMin) {
         val mins = sleepRemainingMin
         if (mins != null && mins > 0) {
             delay(60_000L)
             val next = mins - 1
-            if (next <= 0) {
-                exoPlayer.pause()
-                sleepRemainingMin = null
-            } else {
-                sleepRemainingMin = next
+            if (next <= 0) { exoPlayer.pause(); sleepRemainingMin = null } else sleepRemainingMin = next
+        }
+    }
+    LaunchedEffect(showVideoOverlay, isPlaying) { onVideoStateChanged(showVideoOverlay && isPlaying) }
+
+    // مستمع المشغل (لا يوجد polling إلا أثناء التشغيل)
+    DisposableEffect(exoPlayer) {
+        val l = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing; currentPos = exoPlayer.currentPosition.coerceAtLeast(0L) }
+            override fun onPlaybackStateChanged(state: Int) {
+                duration = exoPlayer.duration.coerceAtLeast(0L)
+                currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
             }
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val key = mediaItem?.mediaId
+                val item = key?.let { byKeyState[it] }
+                currentItem = item
+                lastTransitionAt = SystemClock.elapsedRealtime()
+                duration = exoPlayer.duration.coerceAtLeast(0L)
+                currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                if (item != null) {
+                    historyKeys = prefs.addHistory(item.uniqueKey)
+                    playCounts = prefs.incrementPlay(item.uniqueKey)
+                    if (!item.isVideo) showVideoOverlay = false
+                }
+            }
+        }
+        exoPlayer.addListener(l)
+        onDispose { exoPlayer.removeListener(l) }
+    }
+    LaunchedEffect(byKey) {
+        if (currentItem == null) {
+            exoPlayer.currentMediaItem?.mediaId?.let { currentItem = byKey[it] }
         }
     }
 
-    LaunchedEffect(showVideoOverlay, isPlaying) {
-        onVideoStateChanged(showVideoOverlay && isPlaying)
-    }
-
-    // تحديث الوقت وحفظ نقطة استئناف الفيديو
-    LaunchedEffect(exoPlayer) {
-        var tickCount = 0
-        while (true) {
-            isPlaying = exoPlayer.isPlaying
+    LaunchedEffect(isPlaying, crossfadeSec) {
+        var tick = 0
+        var lastNow = SystemClock.elapsedRealtime()
+        while (isActive && isPlaying) {
+            val now = SystemClock.elapsedRealtime()
+            val delta = now - lastNow
+            lastNow = now
             currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
             duration = exoPlayer.duration.coerceAtLeast(0L)
-            tickCount++
-            if (tickCount % 5 == 0 && isPlaying) {
-                currentItem?.let { item ->
-                    if (item.isVideo) {
-                        prefs.saveResumePosition(item.uniqueKey, currentPos)
-                    }
-                }
+            tick++
+            listenMs += delta
+            if (tick % 30 == 0) prefs.setTotalListenMs(listenMs)
+            val item = currentItem
+            if (tick % 6 == 0 && item != null && item.isVideo) prefs.saveResumePosition(item.uniqueKey, currentPos)
+
+            var wait = 300L
+            val cf = crossfadeSec * 1000L
+            if (cf > 0 && item != null && !item.isVideo && duration > cf * 2) {
+                val remaining = duration - currentPos
+                val fadeOut = if (remaining < cf) remaining.toFloat() / cf else 1f
+                val fadeIn = ((now - lastTransitionAt).toFloat() / cf).coerceIn(0f, 1f)
+                exoPlayer.volume = minOf(fadeOut, maxOf(fadeIn, 0.05f)).coerceIn(0f, 1f)
+                if (fadeOut < 1f || fadeIn < 1f) wait = 100L
             }
-            delay(400)
+            delay(wait)
         }
+        prefs.setTotalListenMs(listenMs)
+        currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
     }
 
-    // إصلاح زرار الرجوع في الموبايل (BackHandler الذكي)
-    val shouldInterceptBack = showVideoOverlay || showFullAudio || selectedFolder != null || selectedTab != 0
-    BackHandler(enabled = shouldInterceptBack) {
-        when {
-            showVideoOverlay -> {
-                exoPlayer.pause()
-                showVideoOverlay = false
-            }
-            showFullAudio -> {
-                showFullAudio = false
-            }
-            selectedFolder != null -> {
-                selectedFolder = null
-            }
-            selectedTab != 0 -> {
-                selectedTab = 0
-                isVaultUnlocked = false
-            }
+    // ───────── التشغيل ─────────
+    fun playFrom(list: List<MediaItemModel>, start: MediaItemModel, forceMv: Boolean = false) {
+        val idx = list.indexOfFirst { it.uniqueKey == start.uniqueKey }.coerceAtLeast(0)
+        var startPos = 0L
+        if (start.isVideo) {
+            val saved = prefs.getResumePosition(start.uniqueKey)
+            if (saved > 3000L && (start.durationMs <= 0L || saved < start.durationMs - 5000L)) startPos = saved
         }
-    }
-
-    fun playMedia(item: MediaItemModel, forceMvMode: Boolean = false) {
-        currentItem = item
-        historyKeys = prefs.addHistory(item.uniqueKey)
-        exoPlayer.setMediaItem(MediaItem.fromUri(item.uri))
+        PlayerHolder.ensureService(context)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        exoPlayer.setMediaItems(list.map { toExo(it) }, idx, startPos)
         exoPlayer.prepare()
-        if (item.isVideo) {
-            val savedPos = prefs.getResumePosition(item.uniqueKey)
-            if (savedPos > 3000L && (item.durationMs <= 0L || savedPos < item.durationMs - 5000L)) {
-                exoPlayer.seekTo(savedPos)
-            }
-        }
         exoPlayer.setPlaybackSpeed(playbackSpeed)
         exoPlayer.play()
-
-        if (forceMvMode) {
-            isMvVideoVisible = true
-            showVideoOverlay = false
-            showFullAudio = true
-        } else if (item.isVideo) {
-            showVideoOverlay = true
-            showFullAudio = false
-        } else {
-            showVideoOverlay = false
-        }
+        currentItem = start
+        if (forceMv) {
+            isMvVideoVisible = true; showVideoOverlay = false; showFullAudio = true
+        } else if (start.isVideo) {
+            showVideoOverlay = true; showFullAudio = false
+        } else showVideoOverlay = false
     }
-
-    val filteredMedia = remember(allMedia, selectedTab, selectedFolder, searchQuery, favorites, hiddenKeys, historyKeys, sortOption) {
-        val baseList = allMedia.filter { item ->
-            val isHidden = hiddenKeys.contains(item.uniqueKey)
-            if (selectedTab == 6) {
-                isHidden
-            } else {
-                if (isHidden) return@filter false
-                val matchesTab = when (selectedTab) {
-                    1 -> item.isVideo
-                    2 -> !item.isVideo
-                    3 -> selectedFolder == null || item.folderName == selectedFolder
-                    4 -> favorites.contains(item.uniqueKey)
-                    5 -> historyKeys.contains(item.uniqueKey)
-                    else -> true
-                }
-                val matchesSearch = searchQuery.isBlank() ||
-                    item.title.contains(searchQuery, ignoreCase = true) ||
-                    item.subtitle.contains(searchQuery, ignoreCase = true)
-                matchesTab && matchesSearch
-            }
-        }
-
-        if (selectedTab == 5) {
-            baseList.sortedBy { historyKeys.indexOf(it.uniqueKey) }
-        } else {
-            when (sortOption) {
-                SortOption.NEWEST -> baseList.sortedByDescending { it.dateAdded }
-                SortOption.OLDEST -> baseList.sortedBy { it.dateAdded }
-                SortOption.NAME_ASC -> baseList.sortedBy { it.title.lowercase() }
-                SortOption.SIZE_DESC -> baseList.sortedByDescending { it.sizeBytes }
-                SortOption.DURATION_DESC -> baseList.sortedByDescending { it.durationMs }
-            }
-        }
+    fun playItem(m: MediaItemModel, mv: Boolean = false) {
+        val src = if (filteredMedia.any { it.uniqueKey == m.uniqueKey }) filteredMedia else visibleMedia
+        playFrom(src.ifEmpty { listOf(m) }, m, mv)
     }
-
     fun playAdjacent(step: Int) {
-        val current = currentItem ?: return
-        val list = filteredMedia.ifEmpty { allMedia.filterNot { hiddenKeys.contains(it.uniqueKey) } }
-        val idx = list.indexOfFirst { it.uniqueKey == current.uniqueKey }
-        if (idx != -1 && list.isNotEmpty()) {
-            val nextIdx = (idx + step + list.size) % list.size
-            playMedia(list[nextIdx], forceMvMode = showFullAudio && list[nextIdx].isVideo)
+        if (exoPlayer.mediaItemCount == 0) return
+        if (step > 0) {
+            if (exoPlayer.hasNextMediaItem()) exoPlayer.seekToNextMediaItem() else exoPlayer.seekTo(0, 0L)
+        } else {
+            if (exoPlayer.currentPosition > 3000L) exoPlayer.seekTo(0L)
+            else if (exoPlayer.hasPreviousMediaItem()) exoPlayer.seekToPreviousMediaItem()
+            else exoPlayer.seekTo(exoPlayer.mediaItemCount - 1, 0L)
         }
+        exoPlayer.play()
+    }
+    fun togglePlay() { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }
+    fun playNext(m: MediaItemModel) {
+        if (exoPlayer.mediaItemCount == 0) playFrom(listOf(m), m)
+        else { exoPlayer.addMediaItem(exoPlayer.currentMediaItemIndex + 1, toExo(m)); toast("سيُشغَّل بعد الحالي") }
+    }
+    fun addToQueueEnd(m: MediaItemModel) {
+        if (exoPlayer.mediaItemCount == 0) playFrom(listOf(m), m)
+        else { exoPlayer.addMediaItem(toExo(m)); toast("أُضيف لنهاية القائمة") }
     }
 
-    DisposableEffect(exoPlayer) {
-        val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED) {
-                    playAdjacent(1)
+    ShakeEffect(shakeOn && currentItem != null) { playAdjacent(1) }
+    HeadsetDisconnectEffect { exoPlayer.pause() }
+
+    // ───────── حوارات وحالات ─────────
+    var menuItem by remember { mutableStateOf<MediaItemModel?>(null) }
+    var folderMenu by remember { mutableStateOf<Pair<String, String>?>(null) } // name, dir
+    var pickerFor by remember { mutableStateOf<List<MediaItemModel>?>(null) }
+    var renameItem by remember { mutableStateOf<MediaItemModel?>(null) }
+    var tagItem by remember { mutableStateOf<MediaItemModel?>(null) }
+    var trimItem by remember { mutableStateOf<MediaItemModel?>(null) }
+    var inspectOpen by remember { mutableStateOf(false) }
+    var inspectRows by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
+    var cleanerOpen by remember { mutableStateOf(false) }
+    var cleanerResult by remember { mutableStateOf<CleanerResult?>(null) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showQueue by remember { mutableStateOf(false) }
+    var showEq by remember { mutableStateOf(false) }
+    var showSleep by remember { mutableStateOf(false) }
+    var showVaultPin by remember { mutableStateOf(false) }
+    var vaultContinuation by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var confirmDelete by remember { mutableStateOf<List<MediaItemModel>?>(null) }
+    var progressTitle by remember { mutableStateOf<String?>(null) }
+    var progressValue by remember { mutableStateOf<Float?>(null) }
+    var plCreate by remember { mutableStateOf(false) }
+    var plRename by remember { mutableStateOf<String?>(null) }
+    var plDelete by remember { mutableStateOf<String?>(null) }
+    var pendingOp by remember { mutableStateOf<PendingOp?>(null) }
+    var pendingRingtone by remember { mutableStateOf<android.net.Uri?>(null) }
+    var voiceForDrive by remember { mutableStateOf(false) }
+    var showSplash by remember { mutableStateOf(true) }
+
+    fun clearSelection() { selectedKeys = emptySet() }
+
+    fun inspect(m: MediaItemModel) {
+        inspectOpen = true; inspectRows = null
+        scope.launch { inspectRows = inspectMedia(context, m) }
+    }
+
+    val senderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        val op = pendingOp
+        pendingOp = null
+        if (op != null && res.resultCode == android.app.Activity.RESULT_OK) {
+            when (op.kind) {
+                0 -> {
+                    val r = applyRename(context, op.items.first(), op.newName ?: op.items.first().title)
+                    if (r.done) toast("تم تغيير الاسم ✓") else toast(r.error ?: "تعذر تغيير الاسم")
+                }
+                1 -> if (Build.VERSION.SDK_INT < 30) {
+                    val r = deleteLegacy(context, op.items.map { it.uri })
+                    if (!r.done) toast(r.error ?: "تعذر الحذف")
                 }
             }
+            clearSelection()
+            reloadMedia()
         }
-        exoPlayer.addListener(listener)
-        onDispose { exoPlayer.removeListener(listener) }
     }
-
-    if (showVideoOverlay && currentItem != null) {
-        FullScreenVideoPlayer(
-            exoPlayer = exoPlayer,
-            item = currentItem!!,
-            isPlaying = isPlaying,
-            currentPos = currentPos,
-            duration = duration,
-            speed = playbackSpeed,
-            isFavorite = favorites.contains(currentItem!!.uniqueKey),
-            onToggleFavorite = { favorites = prefs.toggleFavorite(currentItem!!.uniqueKey) },
-            onSpeedChange = {
-                playbackSpeed = it
-                exoPlayer.setPlaybackSpeed(it)
-            },
-            onSwitchToAudioOrMv = { mvMode ->
-                isMvVideoVisible = mvMode
-                showVideoOverlay = false
-                showFullAudio = true
-            },
-            onNext = { playAdjacent(1) },
-            onPrevious = { playAdjacent(-1) },
-            onClose = {
-                exoPlayer.pause()
-                showVideoOverlay = false
+    fun launchSender(sender: android.content.IntentSender, op: PendingOp) {
+        pendingOp = op
+        senderLauncher.launch(IntentSenderRequest.Builder(sender).build())
+    }
+    fun requestDelete(items: List<MediaItemModel>) {
+        if (items.isEmpty()) return
+        val uris = items.map { it.uri }
+        if (Build.VERSION.SDK_INT >= 30) {
+            deleteRequestSender(context, uris)?.let { launchSender(it, PendingOp(1, items)) }
+        } else {
+            val r = deleteLegacy(context, uris)
+            when {
+                r.done -> { toast("تم الحذف ✓"); clearSelection(); reloadMedia() }
+                r.sender != null -> launchSender(r.sender, PendingOp(1, items))
+                else -> toast(r.error ?: "تعذر الحذف")
             }
-        )
-        return
-    }
-
-    if (showFullAudio && currentItem != null) {
-        FullScreenAudioPlayer(
-            exoPlayer = exoPlayer,
-            item = currentItem!!,
-            isPlaying = isPlaying,
-            currentPos = currentPos,
-            duration = duration,
-            speed = playbackSpeed,
-            isFavorite = favorites.contains(currentItem!!.uniqueKey),
-            isMvVideoVisible = isMvVideoVisible,
-            sleepRemainingMin = sleepRemainingMin,
-            onToggleMvVideo = { isMvVideoVisible = !isMvVideoVisible },
-            onExpandFullVideo = {
-                showFullAudio = false
-                showVideoOverlay = true
-            },
-            onToggleFavorite = { favorites = prefs.toggleFavorite(currentItem!!.uniqueKey) },
-            onOpenEqualizer = { showEqSheet = true },
-            onOpenSleepTimer = { showSleepDialog = true },
-            onSpeedChange = {
-                playbackSpeed = it
-                exoPlayer.setPlaybackSpeed(it)
-            },
-            onNext = { playAdjacent(1) },
-            onPrevious = { playAdjacent(-1) },
-            onClose = { showFullAudio = false }
-        )
-
-        if (showEqSheet) {
-            EqualizerBottomSheet(
-                bandLevels = eqBands,
-                onBandChange = { idx, value ->
-                    val mutable = eqBands.toMutableList()
-                    if (idx in mutable.indices) mutable[idx] = value
-                    eqBands = mutable
-                    runCatching {
-                        equalizer?.let { eq ->
-                            val range = eq.bandLevelRange
-                            val minLvl = range[0].toInt()
-                            val maxLvl = range[1].toInt()
-                            val targetLvl = (minLvl + value * (maxLvl - minLvl)).toInt().toShort()
-                            if (idx < eq.numberOfBands) {
-                                eq.setBandLevel(idx.toShort(), targetLvl)
-                            }
-                        }
-                    }
-                },
-                onPresetSelect = { preset ->
-                    val presetVals = when (preset) {
-                        "بيز قوي" -> listOf(0.92f, 0.78f, 0.50f, 0.55f, 0.65f)
-                        "بوب" -> listOf(0.45f, 0.65f, 0.75f, 0.68f, 0.55f)
-                        "هيب هوب" -> listOf(0.88f, 0.72f, 0.48f, 0.60f, 0.75f)
-                        "صافي" -> listOf(0.40f, 0.50f, 0.72f, 0.82f, 0.80f)
-                        else -> listOf(0.5f, 0.5f, 0.5f, 0.5f, 0.5f)
-                    }
-                    eqBands = presetVals
-                    runCatching {
-                        equalizer?.let { eq ->
-                            val range = eq.bandLevelRange
-                            presetVals.forEachIndexed { idx, v ->
-                                if (idx < eq.numberOfBands) {
-                                    val lvl = (range[0] + v * (range[1] - range[0])).toInt().toShort()
-                                    eq.setBandLevel(idx.toShort(), lvl)
-                                }
-                            }
-                        }
-                    }
-                },
-                loudnessGain = loudnessGain,
-                onLoudnessChange = { gain ->
-                    loudnessGain = gain
-                    runCatching {
-                        loudnessEnhancer?.setTargetGain((gain * 1500).toInt())
-                    }
-                },
-                onDismiss = { showEqSheet = false }
-            )
         }
-
-        if (showSleepDialog) {
-            SleepTimerDialog(
-                remainingMinutes = sleepRemainingMin,
-                onSelectMinutes = { sleepRemainingMin = it },
-                onDismiss = { showSleepDialog = false }
-            )
-        }
-        return
     }
-
-    val activePalette = remember(currentItem?.uniqueKey) { paletteForItem(currentItem) }
-
-    GlassAmbientBackground(
-        accentPrimary = activePalette.primaryGlow,
-        accentSecondary = activePalette.secondaryGlow
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding(),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 12.dp,
-                    bottom = if (currentItem != null) 172.dp else 102.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                // الشريط العلوي: الشعار + البحث + أزرار الفرز والشبكة والثيمات
-                item {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        GlassCard(
-                            modifier = Modifier.size(50.dp),
-                            cornerRadius = 25.dp,
-                            fillAlpha = 0.16f,
-                            onClick = { showThemeDialog = true }
-                        ) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayCircleFilled,
-                                    contentDescription = "SpiderPlay",
-                                    tint = SpiderCrimson,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
-                        }
-                        GlassSearchBar(
-                            query = searchQuery,
-                            onQueryChange = { searchQuery = it },
-                            modifier = Modifier.weight(1f)
-                        )
-                        Box {
-                            GlassCard(
-                                modifier = Modifier.size(50.dp),
-                                cornerRadius = 25.dp,
-                                onClick = { showSortMenu = true }
-                            ) {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.Sort, contentDescription = "فرز", tint = Color.White, modifier = Modifier.size(22.dp))
-                                }
-                            }
-                            DropdownMenu(
-                                expanded = showSortMenu,
-                                onDismissRequest = { showSortMenu = false },
-                                containerColor = Color(0xFF1A1E2B)
-                            ) {
-                                SortOption.entries.forEach { opt ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = opt.label,
-                                                color = if (sortOption == opt) SpiderCyan else Color.White
-                                            )
-                                        },
-                                        onClick = {
-                                            sortOption = opt
-                                            prefs.setSortOption(opt)
-                                            showSortMenu = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                        GlassCard(
-                            modifier = Modifier.size(50.dp),
-                            cornerRadius = 25.dp,
-                            onClick = {
-                                isGridView = !isGridView
-                                prefs.setGridView(isGridView)
-                            }
-                        ) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isGridView) Icons.Rounded.ViewList else Icons.Rounded.GridView,
-                                    contentDescription = "طريقة العرض",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // شريط التبويبات الزجاجية (يشمل المفضلة، السجل، والخزنة السرية)
-                item {
-                    val tabs = listOf("الكل", "فيديو", "موسيقى", "المجلدات", "المفضلة ❤️", "السجل 🕒", "الخزنة 🔒")
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(tabs.size) { index ->
-                            GlassCategoryPill(
-                                label = tabs[index],
-                                selected = selectedTab == index,
-                                onClick = {
-                                    if (index == 6 && !isVaultUnlocked) {
-                                        showVaultPinDialog = true
-                                    } else {
-                                        selectedTab = index
-                                        if (index != 3) selectedFolder = null
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
-
-                if (!hasPermission) {
-                    item {
-                        GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp) {
-                            Column(
-                                modifier = Modifier.padding(22.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text("إذن الوصول للملفات", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = "اسمح لـ SpiderPlay بقراءة الفيديوهات والأغاني الموجودة على موبايلك أوفلاين.",
-                                    color = Color.White.copy(alpha = 0.75f),
-                                    fontSize = 13.sp
-                                )
-                                Spacer(Modifier.height(16.dp))
-                                Button(
-                                    onClick = { permissionLauncher.launch(requiredPermissions) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color.White)
-                                ) {
-                                    Text("سماح الآن", color = Color(0xFF111318), fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                } else if (isLoading) {
-                    item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(40.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(color = SpiderCrimson)
-                        }
-                    }
-                } else {
-                    val featured = currentItem ?: filteredMedia.firstOrNull()
-                    if (featured != null && selectedTab in listOf(0, 1, 2) && searchQuery.isBlank()) {
-                        item {
-                            GlassCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(205.dp),
-                                cornerRadius = 26.dp,
-                                onClick = { playMedia(featured) }
-                            ) {
-                                Box(modifier = Modifier.fillMaxSize()) {
-                                    MediaThumbnailBox(
-                                        item = featured,
-                                        modifier = Modifier.fillMaxSize(),
-                                        cornerRadius = 26
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    colors = listOf(
-                                                        Color.Black.copy(alpha = 0.12f),
-                                                        Color.Black.copy(alpha = 0.85f)
-                                                    )
-                                                )
-                                            )
-                                    )
-                                    Column(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .padding(18.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(SpiderCrimson.copy(alpha = 0.90f))
-                                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                                        ) {
-                                            Text(
-                                                text = if (featured.isVideo) "🔥 فيديو مميز" else "🎵 مقطع مميز",
-                                                color = Color.White,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                        Spacer(Modifier.height(6.dp))
-                                        Text(
-                                            text = featured.title,
-                                            color = Color.White,
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            modifier = Modifier.basicMarquee()
-                                        )
-                                        Text(
-                                            text = "${featured.subtitle} • ${formatDuration(featured.durationMs)}",
-                                            color = Color.White.copy(alpha = 0.78f),
-                                            fontSize = 12.sp,
-                                            maxLines = 1
-                                        )
-                                        Spacer(Modifier.height(10.dp))
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(Color.White)
-                                                    .clickable { playMedia(featured) }
-                                                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                                            ) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color(0xFF111318), modifier = Modifier.size(18.dp))
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text("تشغيل الآن", color = Color(0xFF111318), fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                                }
-                                            }
-                                            if (featured.isVideo) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .background(Color.White.copy(alpha = 0.18f))
-                                                        .clickable { playMedia(featured, forceMvMode = true) }
-                                                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                                                ) {
-                                                    Text("🎬 وضع MV", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    val recentVideos = allMedia.filter { it.isVideo && !hiddenKeys.contains(it.uniqueKey) }.take(10)
-                    if (recentVideos.isNotEmpty() && selectedTab in listOf(0, 1) && searchQuery.isBlank()) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("أحدث الفيديوهات", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    items(recentVideos, key = { "recent_${it.uniqueKey}" }) { video ->
-                                        GlassCard(
-                                            modifier = Modifier
-                                                .width(142.dp)
-                                                .height(170.dp),
-                                            cornerRadius = 22.dp,
-                                            onClick = { playMedia(video) }
-                                        ) {
-                                            Box(Modifier.fillMaxSize()) {
-                                                MediaThumbnailBox(item = video, modifier = Modifier.fillMaxSize(), cornerRadius = 22)
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .background(
-                                                            Brush.verticalGradient(
-                                                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f))
-                                                            )
-                                                        )
-                                                )
-                                                Text(
-                                                    text = video.title,
-                                                    color = Color.White,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier
-                                                        .align(Alignment.BottomStart)
-                                                        .padding(start = 10.dp, end = 42.dp, bottom = 10.dp)
-                                                )
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.BottomEnd)
-                                                        .padding(8.dp)
-                                                        .size(28.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color.White),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color(0xFF111318), modifier = Modifier.size(16.dp))
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (selectedTab == 3 && selectedFolder == null) {
-                        val visibleMedia = allMedia.filterNot { hiddenKeys.contains(it.uniqueKey) }
-                        val folders = visibleMedia.groupBy { it.folderName }
-                        items(folders.keys.toList(), key = { "folder_$it" }) { folder ->
-                            val count = folders[folder]?.size ?: 0
-                            GlassCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                cornerRadius = 20.dp,
-                                onClick = { selectedFolder = folder }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Rounded.Folder, contentDescription = null, tint = SpiderCyan, modifier = Modifier.size(32.dp))
-                                    Spacer(Modifier.width(14.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(folder, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                        Text("$count ملفات", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
-                                    }
-                                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.6f))
-                                }
-                            }
-                        }
-                    } else {
-                        if (selectedTab == 3 && selectedFolder != null) {
-                            item {
-                                TextButton(onClick = { selectedFolder = null }) {
-                                    Icon(Icons.Rounded.ArrowBackIosNew, contentDescription = null, tint = SpiderCyan)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("كل المجلدات / $selectedFolder", color = SpiderCyan)
-                                }
-                            }
-                        }
-
-                        if (filteredMedia.isEmpty()) {
-                            item {
-                                GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
-                                    Text(
-                                        text = if (selectedTab == 6) "الخزنة فارغة حالياً — اضغط على أيقونة القفل بجانب أي ملف لإخفائه هنا." else "لا توجد ملفات في هذا القسم حالياً.",
-                                        color = Color.White.copy(alpha = 0.7f),
-                                        fontSize = 13.sp,
-                                        modifier = Modifier.padding(20.dp)
-                                    )
-                                }
-                            }
-                        } else if (isGridView) {
-                            val chunked = filteredMedia.chunked(2)
-                            items(chunked, key = { row -> row.joinToString("_") { it.uniqueKey } }) { rowItems ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    rowItems.forEach { media ->
-                                        GlassCard(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(185.dp),
-                                            cornerRadius = 20.dp,
-                                            onClick = { playMedia(media, forceMvMode = selectedTab == 2 && media.isVideo) }
-                                        ) {
-                                            Box(Modifier.fillMaxSize()) {
-                                                MediaThumbnailBox(item = media, modifier = Modifier.fillMaxSize(), cornerRadius = 20)
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .background(
-                                                            Brush.verticalGradient(
-                                                                listOf(Color.Black.copy(alpha = 0.1f), Color.Black.copy(alpha = 0.85f))
-                                                            )
-                                                        )
-                                                )
-                                                Column(
-                                                    modifier = Modifier
-                                                        .align(Alignment.BottomStart)
-                                                        .padding(10.dp)
-                                                ) {
-                                                    Text(
-                                                        text = media.title,
-                                                        color = Color.White,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        fontSize = 12.sp,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        text = formatDuration(media.durationMs),
-                                                        color = SpiderCyan,
-                                                        fontSize = 11.sp
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if (rowItems.size == 1) {
-                                        Spacer(Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        } else {
-                            items(filteredMedia, key = { it.uniqueKey }) { media ->
-                                val isFav = favorites.contains(media.uniqueKey)
-                                val isInVault = hiddenKeys.contains(media.uniqueKey)
-                                GlassCard(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    cornerRadius = 18.dp,
-                                    fillAlpha = 0.08f,
-                                    onClick = { playMedia(media, forceMvMode = selectedTab == 2 && media.isVideo) }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        MediaThumbnailBox(
-                                            item = media,
-                                            modifier = Modifier.size(56.dp),
-                                            cornerRadius = 14
-                                        )
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = media.title,
-                                                color = Color.White,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 14.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(
-                                                text = "${media.subtitle} • ${formatDuration(media.durationMs)}",
-                                                color = Color.White.copy(alpha = 0.65f),
-                                                fontSize = 12.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { favorites = prefs.toggleFavorite(media.uniqueKey) },
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                                contentDescription = "مفضلة",
-                                                tint = if (isFav) SpiderCrimson else Color.White.copy(alpha = 0.55f),
-                                                modifier = Modifier.size(19.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                if (prefs.getVaultPin() == null) {
-                                                    showVaultPinDialog = true
-                                                } else {
-                                                    hiddenKeys = prefs.toggleHidden(media.uniqueKey)
-                                                }
-                                            },
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isInVault) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                                                contentDescription = "خزنة",
-                                                tint = Color.White.copy(alpha = 0.55f),
-                                                modifier = Modifier.size(19.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    fun requestRename(item: MediaItemModel, newName: String) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            writeRequestSender(context, listOf(item.uri))?.let { launchSender(it, PendingOp(0, listOf(item), newName)) }
+        } else {
+            val r = applyRename(context, item, newName)
+            when {
+                r.done -> { toast("تم تغيير الاسم ✓"); reloadMedia() }
+                r.sender != null -> launchSender(r.sender, PendingOp(0, listOf(item), newName))
+                else -> toast(r.error ?: "تعذر تغيير الاسم")
             }
+        }
+    }
+    fun ringtoneFor(uri: android.net.Uri) {
+        if (!canWriteSettings(context)) {
+            pendingRingtone = uri
+            toast("فعّل «تعديل إعدادات النظام» لـ SpiderPlay ثم اضغط تعيين نغمة مرة أخرى")
+            runCatching { context.startActivity(writeSettingsIntent(context)) }
+        } else toast(if (setAsRingtone(context, uri)) "تم تعيين النغمة 🔔" else "تعذر تعيين النغمة")
+    }
+    fun extractAudio(m: MediaItemModel) {
+        progressTitle = "استخراج الصوت من «${m.title}»"; progressValue = 0f
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                extractAudioRange(context, m.uri, 0L, Long.MAX_VALUE, m.title, "SpiderPlay_Audio", false) { progressValue = it }
+            }
+            progressTitle = null; progressValue = null
+            r.onSuccess { toast("تم الحفظ في Music/SpiderPlay_Audio ✓"); reloadMedia() }.onFailure { toast("⚠️ ${it.message}") }
+        }
+    }
 
-            // طبقة عزل داكنة سفلية لمنع تداخل النصوص خلف المشغل المصغر وشريط التنقل
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(if (currentItem != null) 165.dp else 95.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color(0xFF080A0E).copy(alpha = 0.88f),
-                                Color(0xFF080A0E).copy(alpha = 0.98f)
-                            )
-                        )
-                    )
-            )
+    val backupCreate = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(prefs.exportJson().toByteArray()) }; true }.getOrDefault(false)
+            }
+            toast(if (ok) "تم حفظ النسخة الاحتياطية ✓" else "فشل حفظ النسخة")
+        }
+    }
+    val backupOpen = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val text = readUriText(context, uri)
+            if (text != null && prefs.importJson(text)) { reloadFromPrefs(); toast("تمت الاستعادة ✓") } else toast("ملف غير صالح")
+        }
+    }
+    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val text = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!text.isNullOrBlank()) {
+            if (voiceForDrive) {
+                val match = visibleMedia.firstOrNull { it.title.contains(text, true) || it.subtitle.contains(text, true) }
+                if (match != null) { playFrom(visibleMedia.filter { !it.isVideo }.ifEmpty { listOf(match) }, match, forceMv = false); toast("تشغيل: ${match.title}") }
+                else toast("لم أجد «$text»")
+            } else { searchInput = text; tab = LibTab.ALL }
+        }
+    }
+    fun startVoice(forDrive: Boolean) {
+        voiceForDrive = forDrive
+        runCatching { voiceLauncher.launch(voiceSearchIntent()) }.onFailure { toast("البحث الصوتي غير متاح على هذا الجهاز") }
+    }
+    val allFilesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
 
-            // المشغل المصغر العائم (يدعم الصوت ووضع MV)
-            val activeMedia = currentItem
-            if (activeMedia != null) {
-                val safeDur = duration.coerceAtLeast(1L)
-                AudioMiniPlayer(
-                    item = activeMedia,
-                    isPlaying = isPlaying,
-                    progress = currentPos.toFloat() / safeDur,
-                    onTogglePlay = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() },
-                    onNext = { playAdjacent(1) },
-                    onOpenFull = {
-                        if (activeMedia.isVideo && !showFullAudio) {
-                            showVideoOverlay = true
-                        } else {
-                            showFullAudio = true
-                        }
+    fun savePlaylists(m: Map<String, List<String>>) { playlists = m; prefs.savePlaylists(m) }
+    fun addToPlaylist(name: String, items: List<MediaItemModel>) {
+        val cur = playlists[name].orEmpty()
+        val add = items.map { it.uniqueKey }.filter { !cur.contains(it) }
+        savePlaylists(LinkedHashMap(playlists).also { it[name] = cur + add })
+        toast("أُضيف ${add.size} إلى «$name»")
+    }
+    fun requireVault(then: () -> Unit) {
+        if (prefs.getVaultPin() == null) { vaultContinuation = then; showVaultPin = true } else then()
+    }
+
+    // ───────── اختصارات الأيقونة ─────────
+    LaunchedEffect(shortcut, allMedia.isNotEmpty()) {
+        if (shortcut == null) return@LaunchedEffect
+        when (shortcut) {
+            "favorites" -> { tab = LibTab.FAVORITES; onShortcutConsumed() }
+            "music" -> { tab = LibTab.MUSIC; onShortcutConsumed() }
+            "last" -> if (allMedia.isNotEmpty()) {
+                val last = historyKeys.firstNotNullOfOrNull { byKey[it] }
+                if (last != null) playFrom(visibleMedia.ifEmpty { listOf(last) }, last)
+                onShortcutConsumed()
+            }
+            else -> onShortcutConsumed()
+        }
+    }
+
+    // ───────── زر الرجوع ─────────
+    val inTreeSub = tab == LibTab.FOLDERS && treeMode && treeDir != storageRoot()
+    val shouldIntercept = showDrive || showVideoOverlay || showFullAudio || selectionMode || inTreeSub ||
+        selectedFolder != null || selectedPlaylist != null || tab != LibTab.ALL || searchInput.isNotBlank()
+    BackHandler(enabled = shouldIntercept) {
+        when {
+            showDrive -> showDrive = false
+            showVideoOverlay -> { exoPlayer.pause(); showVideoOverlay = false }
+            showFullAudio -> showFullAudio = false
+            selectionMode -> clearSelection()
+            inTreeSub -> treeDir = treeDir.substringBeforeLast('/').ifEmpty { storageRoot() }
+            selectedFolder != null -> selectedFolder = null
+            selectedPlaylist != null -> selectedPlaylist = null
+            searchInput.isNotBlank() -> searchInput = ""
+            tab != LibTab.ALL -> { tab = LibTab.ALL; isVaultUnlocked = false }
+        }
+    }
+
+    // ───────── واجهة المستخدم ─────────
+    CompositionLocalProvider(LocalSpider provides spiderSettings) {
+        Box(Modifier.fillMaxSize()) {
+            val cur = currentItem
+            when {
+                showDrive -> DriveModeScreen(
+                    item = cur, isPlaying = isPlaying, currentPos = currentPos, duration = duration,
+                    onTogglePlay = { togglePlay() }, onNext = { playAdjacent(1) }, onPrevious = { playAdjacent(-1) },
+                    onVoice = { startVoice(true) }, onClose = { showDrive = false }
+                )
+                showVideoOverlay && cur != null -> FullScreenVideoPlayer(
+                    exoPlayer = exoPlayer, item = cur, prefs = prefs, isPlaying = isPlaying, currentPos = currentPos,
+                    duration = duration, speed = playbackSpeed, isFavorite = favorites.contains(cur.uniqueKey),
+                    onToggleFavorite = { favorites = prefs.toggleFavorite(cur.uniqueKey) },
+                    onSpeedChange = { playbackSpeed = it; exoPlayer.setPlaybackSpeed(it) },
+                    onSwitchToAudioOrMv = { mv -> isMvVideoVisible = mv; showVideoOverlay = false; showFullAudio = true },
+                    onNext = { playAdjacent(1) }, onPrevious = { playAdjacent(-1) },
+                    onShowInfo = { inspect(cur) },
+                    onClose = { exoPlayer.pause(); showVideoOverlay = false }
+                )
+                showFullAudio && cur != null -> FullScreenAudioPlayer(
+                    exoPlayer = exoPlayer, item = cur, prefs = prefs, isPlaying = isPlaying, currentPos = currentPos,
+                    duration = duration, speed = playbackSpeed, isFavorite = favorites.contains(cur.uniqueKey),
+                    isMvVideoVisible = isMvVideoVisible, sleepRemainingMin = sleepRemainingMin,
+                    onToggleMvVideo = { isMvVideoVisible = !isMvVideoVisible },
+                    onExpandFullVideo = { showFullAudio = false; showVideoOverlay = true },
+                    onToggleFavorite = { favorites = prefs.toggleFavorite(cur.uniqueKey) },
+                    onOpenEqualizer = { showEq = true }, onOpenSleepTimer = { showSleep = true },
+                    onSpeedChange = { playbackSpeed = it; exoPlayer.setPlaybackSpeed(it) },
+                    onNext = { playAdjacent(1) }, onPrevious = { playAdjacent(-1) },
+                    onOpenQueue = { showQueue = true }, onAddToPlaylist = { pickerFor = listOf(cur) },
+                    onEditTags = { tagItem = cur }, onTrim = { trimItem = cur },
+                    onDriveMode = { showDrive = true }, onShowInfo = { inspect(cur) },
+                    onClose = { showFullAudio = false }
+                )
+                else -> LibraryScreen(
+                    theme = theme, battery = battery, hasPermission = hasPermission, isLoading = isLoading,
+                    isRefreshing = isRefreshing, onRefresh = { isRefreshing = true; reloadMedia() },
+                    requestPermission = { permissionLauncher.launch(requiredPermissions) },
+                    tab = tab, onTab = { t ->
+                        if (t == LibTab.VAULT && !isVaultUnlocked) showVaultPin = true
+                        else { tab = t; if (t != LibTab.FOLDERS) selectedFolder = null; selectedPlaylist = null }
                     },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 78.dp)
+                    navSelected = when (tab) { LibTab.ALL -> 0; LibTab.VIDEO -> 1; LibTab.MUSIC -> 2; LibTab.FOLDERS -> 3; else -> -1 },
+                    onNav = { i ->
+                        when (i) {
+                            0 -> tab = LibTab.ALL; 1 -> tab = LibTab.VIDEO; 2 -> tab = LibTab.MUSIC; 3 -> tab = LibTab.FOLDERS
+                            else -> showSettings = true
+                        }
+                        if (i in 0..3) { selectedFolder = null; selectedPlaylist = null }
+                    },
+                    selectedFolder = selectedFolder, onSelectFolder = { selectedFolder = it },
+                    treeMode = treeMode, onTreeMode = { treeMode = it; prefs.setBool("tree_view", it) },
+                    treeDir = treeDir, onTreeDir = { treeDir = it }, treeListing = treeListing,
+                    folderGroups = folderGroups, onFolderLong = { name, dir -> folderMenu = name to dir },
+                    searchInput = searchInput, onSearch = { searchInput = it }, onVoice = { startVoice(false) },
+                    sortOption = sortOption, onSort = { sortOption = it; prefs.setSortOption(it) },
+                    isGridView = isGridView, onGrid = { isGridView = !isGridView; prefs.setGridView(isGridView) },
+                    filtered = filteredMedia, visible = visibleMedia, favorites = favorites, hiddenKeys = hiddenKeys,
+                    historyKeys = historyKeys, playCounts = playCounts,
+                    playlists = playlists, selectedPlaylist = selectedPlaylist, onSelectPlaylist = { selectedPlaylist = it },
+                    onPlaylistNew = { plCreate = true }, onPlaylistRename = { plRename = it }, onPlaylistDelete = { plDelete = it },
+                    onPlaylistPlay = { name ->
+                        val list = playlists[name].orEmpty().mapNotNull { byKey[it] }
+                        if (list.isNotEmpty()) playFrom(list, list.first()) else toast("القائمة فارغة")
+                    },
+                    selectedKeys = selectedKeys,
+                    current = cur, isPlaying = isPlaying, progress = currentPos.toFloat() / duration.coerceAtLeast(1L),
+                    onPlay = { m, mv -> playItem(m, mv) },
+                    onToggleSelect = { m -> selectedKeys = if (selectedKeys.contains(m.uniqueKey)) selectedKeys - m.uniqueKey else selectedKeys + m.uniqueKey },
+                    onToggleFav = { m -> favorites = prefs.toggleFavorite(m.uniqueKey) },
+                    onMore = { menuItem = it },
+                    onOpenCurrent = { if (cur != null) { if (cur.isVideo && !showFullAudio) showVideoOverlay = true else showFullAudio = true } },
+                    onTogglePlay = { togglePlay() }, onNext = { playAdjacent(1) },
+                    onOpenSettings = { showSettings = true },
+                    onSelAddPlaylist = { pickerFor = selectedKeys.mapNotNull { byKey[it] } },
+                    onSelFavorite = { favorites = prefs.setFavorites(selectedKeys, true); toast("أُضيف للمفضلة"); clearSelection() },
+                    onSelVault = { val keys = selectedKeys; requireVault { hiddenKeys = prefs.addHidden(keys); toast("نُقل للخزنة 🔒"); clearSelection() } },
+                    onSelDelete = { confirmDelete = selectedKeys.mapNotNull { byKey[it] } },
+                    onSelClear = { clearSelection() },
+                    pinExists = prefs.getVaultPin() != null
                 )
             }
 
-            // شريط التنقل السفلي العائم
-            GlassCard(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 10.dp)
-                    .fillMaxWidth()
-                    .height(58.dp),
-                cornerRadius = 29.dp,
-                fillAlpha = 0.25f,
-                solidBackdrop = true
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val navItems = listOf(
-                        Pair(Icons.Rounded.Home, "الرئيسية"),
-                        Pair(Icons.Rounded.Movie, "فيديو"),
-                        Pair(Icons.Rounded.MusicNote, "موسيقى"),
-                        Pair(Icons.Rounded.Folder, "المجلدات")
-                    )
-                    navItems.forEachIndexed { idx, pair ->
-                        val active = selectedTab == idx
-                        IconButton(onClick = {
-                            selectedTab = idx
-                            if (idx != 3) selectedFolder = null
-                        }) {
-                            Icon(
-                                imageVector = pair.first,
-                                contentDescription = pair.second,
-                                tint = if (active) SpiderCrimson else Color.White.copy(alpha = 0.72f),
-                                modifier = Modifier.size(if (active) 28.dp else 24.dp)
-                            )
-                        }
+            // ───── نوافذ مشتركة ─────
+            val menuTarget = menuItem
+            if (menuTarget != null) {
+                val inPl = tab == LibTab.PLAYLISTS && selectedPlaylist != null
+                val acts = buildList {
+                    add(MenuAction("تشغيل بعد الحالي", Icons.Rounded.PlaylistPlay) { playNext(menuTarget) })
+                    add(MenuAction("إضافة لنهاية القائمة", Icons.Rounded.QueueMusic) { addToQueueEnd(menuTarget) })
+                    add(MenuAction("إضافة لقائمة تشغيل", Icons.Rounded.PlaylistAdd) { pickerFor = listOf(menuTarget) })
+                    if (inPl) add(MenuAction("إزالة من هذه القائمة", Icons.Rounded.RemoveCircleOutline) {
+                        val name = selectedPlaylist!!
+                        savePlaylists(LinkedHashMap(playlists).also { it[name] = it[name].orEmpty() - menuTarget.uniqueKey })
+                    })
+                    add(MenuAction(if (favorites.contains(menuTarget.uniqueKey)) "إزالة من المفضلة" else "إضافة للمفضلة", Icons.Rounded.Favorite) { favorites = prefs.toggleFavorite(menuTarget.uniqueKey) })
+                    add(MenuAction(if (hiddenKeys.contains(menuTarget.uniqueKey)) "إخراج من الخزنة" else "نقل للخزنة 🔒", Icons.Rounded.Lock) {
+                        requireVault { hiddenKeys = prefs.toggleHidden(menuTarget.uniqueKey) }
+                    })
+                    if (!menuTarget.isVideo) {
+                        add(MenuAction("تعديل الوسوم والغلاف", Icons.Rounded.Edit) { tagItem = menuTarget })
+                        add(MenuAction("قص صوتي / نغمة رنين", Icons.Rounded.ContentCut) { trimItem = menuTarget })
+                        add(MenuAction("تعيين كنغمة رنين", Icons.Rounded.NotificationsActive) { ringtoneFor(menuTarget.uri) })
+                    } else {
+                        add(MenuAction("استخراج الصوت (MP3/M4A)", Icons.Rounded.AudioFile) { extractAudio(menuTarget) })
                     }
+                    add(MenuAction("معلومات الملف والكودك", Icons.Rounded.Info) { inspect(menuTarget) })
+                    add(MenuAction("إعادة تسمية", Icons.Rounded.DriveFileRenameOutline) { renameItem = menuTarget })
+                    if (menuTarget.parentDir.isNotEmpty()) add(MenuAction("إخفاء هذا المجلد", Icons.Rounded.FolderOff) {
+                        hiddenFolders = prefs.toggleHiddenFolder(menuTarget.parentDir); toast("تم إخفاء المجلد — يمكن إظهاره من الإعدادات")
+                    })
+                    add(MenuAction("حذف", Icons.Rounded.Delete, danger = true) { confirmDelete = listOf(menuTarget) })
                 }
+                ActionSheet(menuTarget.title, acts) { menuItem = null }
             }
-        }
-    }
-
-    if (showVaultPinDialog) {
-        PinVaultDialog(
-            existingPin = prefs.getVaultPin(),
-            onPinSuccess = { enteredPin ->
-                if (prefs.getVaultPin() == null) {
-                    prefs.setVaultPin(enteredPin)
-                }
-                isVaultUnlocked = true
-                selectedTab = 6
-                showVaultPinDialog = false
-            },
-            onDismiss = { showVaultPinDialog = false }
-        )
-    }
-
-    if (showThemeDialog) {
-        AlertDialog(
-            onDismissRequest = { showThemeDialog = false },
-            containerColor = Color(0xFF181C28),
-            titleContentColor = Color.White,
-            textContentColor = Color.White,
-            title = { Text("محرك ثيمات SpiderPlay 🎨", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "المعمارية جاهزة لتبديل تصميم وترتيب التطبيق بالكامل في التحديثات القادمة:",
-                        fontSize = 12.sp,
-                        color = Color.White.copy(alpha = 0.75f)
-                    )
-                    SpiderLayoutTheme.entries.forEach { theme ->
-                        GlassCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            cornerRadius = 14.dp,
-                            onClick = { showThemeDialog = false }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(theme.title, color = Color.White, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    text = theme.badge,
-                                    color = if (theme == SpiderLayoutTheme.VISION_GLASS) SpiderCyan else Color.White.copy(alpha = 0.5f),
-                                    fontSize = 12.sp
-                                )
+            folderMenu?.let { (name, dir) ->
+                ActionSheet("المجلد: $name", listOf(
+                    MenuAction("إخفاء المجلد من المكتبة", Icons.Rounded.FolderOff) {
+                        if (dir.isNotEmpty()) { hiddenFolders = prefs.toggleHiddenFolder(dir); toast("تم الإخفاء — الإظهار من الإعدادات") }
+                    }
+                )) { folderMenu = null }
+            }
+            pickerFor?.let { items ->
+                PlaylistPickerDialog(
+                    playlists = playlists.keys,
+                    onPick = { addToPlaylist(it, items); pickerFor = null; clearSelection() },
+                    onCreate = { name ->
+                        if (!playlists.containsKey(name)) savePlaylists(LinkedHashMap(playlists).also { it[name] = emptyList() })
+                        addToPlaylist(name, items); pickerFor = null; clearSelection()
+                    },
+                    onDismiss = { pickerFor = null }
+                )
+            }
+            renameItem?.let { it0 ->
+                TextInputDialog("إعادة تسمية", it0.fileName.substringBeforeLast('.', it0.title), "الاسم الجديد", "تغيير",
+                    onConfirm = { requestRename(it0, it); renameItem = null }, onDismiss = { renameItem = null })
+            }
+            tagItem?.let { t ->
+                TagEditorDialog(
+                    item = t,
+                    onSave = { title, artist, cover ->
+                        scope.launch {
+                            val coverPath = if (cover != null) copyCoverImage(context, cover, t.uniqueKey) else metaOverrides[t.uniqueKey]?.coverPath
+                            val m = MetaOverride(title, artist, coverPath)
+                            prefs.setMetaOverride(t.uniqueKey, m)
+                            metaOverrides = prefs.getMetaOverrides()
+                            if (currentItem?.uniqueKey == t.uniqueKey) currentItem = currentItem?.copy(title = title, subtitle = artist, customCoverPath = coverPath)
+                            tagItem = null
+                        }
+                    },
+                    onReset = { prefs.setMetaOverride(t.uniqueKey, null); metaOverrides = prefs.getMetaOverrides(); tagItem = null },
+                    onDismiss = { tagItem = null }
+                )
+            }
+            trimItem?.let { t -> TrimDialog(t, exoPlayer, onSetRingtone = { ringtoneFor(it) }, onDismiss = { trimItem = null }) }
+            if (inspectOpen) InspectorDialog(inspectRows) { inspectOpen = false }
+            if (cleanerOpen) {
+                CleanerDialog(cleanerResult, onDelete = { requestDelete(it) }, onDismiss = { cleanerOpen = false; cleanerResult = null })
+            }
+            if (showQueue) QueueSheet(exoPlayer) { showQueue = false }
+            if (showEq) {
+                EqualizerBottomSheet(
+                    bandLevels = eqBands,
+                    onBandChange = { idx, value ->
+                        eqBands = eqBands.toMutableList().also { if (idx in it.indices) it[idx] = value }
+                        runCatching {
+                            equalizer?.let { eq ->
+                                val r = eq.bandLevelRange
+                                if (idx < eq.numberOfBands) eq.setBandLevel(idx.toShort(), (r[0] + value * (r[1] - r[0])).toInt().toShort())
                             }
                         }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showThemeDialog = false }) {
-                    Text("تمام", color = SpiderCrimson, fontWeight = FontWeight.Bold)
-                }
+                    },
+                    onPresetSelect = { preset ->
+                        val vals = when (preset) {
+                            "بيز قوي" -> listOf(0.92f, 0.78f, 0.50f, 0.55f, 0.65f)
+                            "بوب" -> listOf(0.45f, 0.65f, 0.75f, 0.68f, 0.55f)
+                            "هيب هوب" -> listOf(0.88f, 0.72f, 0.48f, 0.60f, 0.75f)
+                            "صافي" -> listOf(0.40f, 0.50f, 0.72f, 0.82f, 0.80f)
+                            else -> listOf(0.5f, 0.5f, 0.5f, 0.5f, 0.5f)
+                        }
+                        eqBands = vals
+                        runCatching {
+                            equalizer?.let { eq ->
+                                val r = eq.bandLevelRange
+                                vals.forEachIndexed { i, v -> if (i < eq.numberOfBands) eq.setBandLevel(i.toShort(), (r[0] + v * (r[1] - r[0])).toInt().toShort()) }
+                            }
+                        }
+                    },
+                    loudnessGain = loudnessGain,
+                    onLoudnessChange = { g -> loudnessGain = g; runCatching { loudnessEnhancer?.setTargetGain((g * 1500).toInt()) } },
+                    onDismiss = { showEq = false }
+                )
             }
-        )
+            if (showSleep) SleepTimerDialog(sleepRemainingMin, { sleepRemainingMin = it }, { showSleep = false })
+            if (showVaultPin) {
+                PinVaultDialog(
+                    existingPin = prefs.getVaultPin(),
+                    onPinSuccess = { pin ->
+                        if (prefs.getVaultPin() == null) prefs.setVaultPin(pin)
+                        val k = vaultContinuation
+                        vaultContinuation = null
+                        showVaultPin = false
+                        if (k != null) k() else { isVaultUnlocked = true; tab = LibTab.VAULT }
+                    },
+                    onDismiss = { showVaultPin = false; vaultContinuation = null }
+                )
+            }
+            confirmDelete?.let { items ->
+                AlertDialog(
+                    onDismissRequest = { confirmDelete = null }, containerColor = Color(0xFF181C28),
+                    titleContentColor = Color.White, textContentColor = Color.White,
+                    title = { Text("حذف نهائي؟", fontWeight = FontWeight.Bold) },
+                    text = { Text(if (items.size == 1) "سيتم حذف «${items.first().title}» من الجهاز." else "سيتم حذف ${items.size} ملف من الجهاز.") },
+                    confirmButton = { TextButton(onClick = { confirmDelete = null; requestDelete(items) }) { Text("حذف", color = Color(0xFFFF6B6B), fontWeight = FontWeight.Bold) } },
+                    dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("إلغاء", color = Color.White.copy(alpha = 0.7f)) } }
+                )
+            }
+            if (plCreate) TextInputDialog("قائمة تشغيل جديدة", "", "اسم القائمة", "إنشاء",
+                onConfirm = { if (!playlists.containsKey(it)) savePlaylists(LinkedHashMap(playlists).also { m -> m[it] = emptyList() }); plCreate = false },
+                onDismiss = { plCreate = false })
+            plRename?.let { old ->
+                TextInputDialog("إعادة تسمية القائمة", old, "الاسم الجديد", "تغيير",
+                    onConfirm = { new ->
+                        val m = LinkedHashMap<String, List<String>>()
+                        playlists.forEach { (k, v) -> m[if (k == old) new else k] = v }
+                        savePlaylists(m)
+                        if (selectedPlaylist == old) selectedPlaylist = new
+                        plRename = null
+                    }, onDismiss = { plRename = null })
+            }
+            plDelete?.let { name ->
+                AlertDialog(
+                    onDismissRequest = { plDelete = null }, containerColor = Color(0xFF181C28), titleContentColor = Color.White, textContentColor = Color.White,
+                    title = { Text("حذف القائمة «$name»؟", fontWeight = FontWeight.Bold) },
+                    text = { Text("الملفات نفسها لن تُحذف من الجهاز.") },
+                    confirmButton = { TextButton(onClick = { savePlaylists(LinkedHashMap(playlists).also { it.remove(name) }); if (selectedPlaylist == name) selectedPlaylist = null; plDelete = null }) { Text("حذف", color = Color(0xFFFF6B6B)) } },
+                    dismissButton = { TextButton(onClick = { plDelete = null }) { Text("إلغاء", color = Color.White.copy(alpha = 0.7f)) } }
+                )
+            }
+            if (progressTitle != null) ProgressDialog(progressTitle!!, progressValue)
+
+            if (showSettings) {
+                SettingsSheet(
+                    ui = SettingsUi(
+                        theme, accent, saverManual, saverActive, hapticsOn, shakeOn, skipSilence, crossfadeSec, listenMs,
+                        playCounts.values.sum(), hiddenFolders.toList(), allFilesAccessGranted(), battery.level
+                    ),
+                    cb = SettingsCallbacks(
+                        onTheme = { themeName = it.name; prefs.setThemeName(it.name) },
+                        onAccent = { accentName = it.name; prefs.setAccentName(it.name) },
+                        onSaver = { saverManual = it; prefs.setBool("battery_saver", it) },
+                        onHaptics = { hapticsOn = it; prefs.setBool("haptics", it) },
+                        onShake = { shakeOn = it; prefs.setBool("shake_skip", it) },
+                        onSkipSilence = { skipSilence = it; prefs.setBool("skip_silence", it) },
+                        onCrossfade = { crossfadeSec = it; prefs.setInt("crossfade_sec", it) },
+                        onUnhideFolder = { hiddenFolders = prefs.toggleHiddenFolder(it) },
+                        onBackup = { backupCreate.launch("SpiderPlay-backup.json") },
+                        onRestore = { backupOpen.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        onDeepScan = {
+                            progressTitle = "مسح عميق للتخزين..."; progressValue = null
+                            scope.launch {
+                                val n = deepScanStorage(context)
+                                progressTitle = null
+                                toast("تم إرسال $n ملف للفهرسة")
+                                delay(1500); reloadMedia()
+                            }
+                        },
+                        onCleaner = {
+                            cleanerOpen = true; cleanerResult = null
+                            scope.launch { cleanerResult = scanForCleaner(allMedia) }
+                        },
+                        onGrantAllFiles = { allFilesLauncher.launch(allFilesAccessIntent(context)) },
+                        onDriveMode = { showDrive = true }
+                    ),
+                    onDismiss = { showSettings = false }
+                )
+            }
+
+            if (showSplash) GlassSplash { showSplash = false }
+        }
     }
 }
