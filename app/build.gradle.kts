@@ -19,8 +19,8 @@ android {
         applicationId = "com.rtedtt.spiderplay"
         minSdk = 26
         targetSdk = 35
-        versionCode = 35
-        versionName = "3.5"
+        versionCode = 40
+        versionName = "4.0"
     }
 
     signingConfigs {
