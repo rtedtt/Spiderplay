@@ -25,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -113,33 +114,18 @@ fun GlassCard(
     val haptic = rememberHaptic()
     val shape = themeShape(s.theme, cornerRadius)
     val baseAlpha = if (solidBackdrop) 0.94f else 0.76f
-    val fill: Brush
-    val borderBrush: Brush
-    when (s.theme) {
-        SpiderLayoutTheme.VISION_GLASS -> {
-            fill = Brush.verticalGradient(
-                listOf(
-                    Color(0xFF232838).copy(alpha = (fillAlpha + 0.68f).coerceAtMost(0.96f)),
-                    Color(0xFF141720).copy(alpha = baseAlpha)
-                )
-            )
-            borderBrush = Brush.linearGradient(
-                listOf(Color.White.copy(alpha = 0.36f), Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.20f))
-            )
-        }
-        SpiderLayoutTheme.CYBER_DECK -> {
-            fill = SolidColor(Color(0xFF0A101C).copy(alpha = 0.94f))
-            borderBrush = Brush.linearGradient(listOf(s.primary.copy(alpha = 0.85f), s.secondary.copy(alpha = 0.25f)))
-        }
-        SpiderLayoutTheme.CLASSIC_VINYL -> {
-            fill = Brush.verticalGradient(listOf(Color(0xFF3A2616), Color(0xFF22150B)))
-            borderBrush = Brush.verticalGradient(listOf(Color(0xFFD4B06A), Color(0xFF6B4A22)))
-        }
-        SpiderLayoutTheme.CINEMA_DARK -> {
-            fill = SolidColor(Color(0xFF0B0B0B))
-            borderBrush = SolidColor(Color.White.copy(alpha = 0.12f))
-        }
+    val t = s.theme
+    val topA = if (t.translucent) (fillAlpha + 0.68f).coerceAtMost(0.96f) else 0.96f
+    val botA = if (t.translucent) baseAlpha else 0.96f
+    val fill: Brush = Brush.verticalGradient(listOf(t.cardTop.copy(alpha = topA), t.cardBottom.copy(alpha = botA)))
+    val borderBrush: Brush = if (t.accentBorder) {
+        Brush.linearGradient(listOf(s.primary.copy(alpha = 0.85f), s.secondary.copy(alpha = 0.25f)))
+    } else {
+        Brush.linearGradient(listOf(t.borderA, t.borderB, t.borderA.copy(alpha = t.borderA.alpha * 0.6f)))
     }
+    val softMod = if (t.shape == ShapeKind.SOFT) {
+        Modifier.shadow(8.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+    } else Modifier
     val clickMod = if (onClick != null || onLongClick != null) {
         Modifier.combinedClickable(
             onClick = { haptic(); onClick?.invoke() },
@@ -148,6 +134,7 @@ fun GlassCard(
     } else Modifier
     Box(
         modifier = modifier
+            .then(softMod)
             .clip(shape)
             .background(fill)
             .border(if (highlight) 2.dp else 1.dp, if (highlight) SolidColor(s.primary) else borderBrush, shape)
@@ -160,8 +147,8 @@ fun GlassCard(
 fun GlassCategoryPill(label: String, selected: Boolean, onClick: () -> Unit) {
     val s = LocalSpider.current
     val haptic = rememberHaptic()
-    val shape = themeShape(s.theme, 20.dp).let { if (s.theme == SpiderLayoutTheme.VISION_GLASS) CircleShape else it }
-    val accentFill = s.theme == SpiderLayoutTheme.CYBER_DECK || s.theme == SpiderLayoutTheme.CLASSIC_VINYL
+    val shape = themeShape(s.theme, 20.dp).let { if (s.theme.shape == ShapeKind.ROUND) CircleShape else it }
+    val accentFill = s.theme.filledPill
     val bg = when {
         selected && accentFill -> s.primary
         selected -> Color.White.copy(alpha = 0.94f)
@@ -316,8 +303,18 @@ fun EqualizerBottomSheet(
     onPresetSelect: (String) -> Unit,
     loudnessGain: Float,
     onLoudnessChange: (Float) -> Unit,
+    bassLevel: Float = 0f,
+    onBassChange: (Float) -> Unit = {},
+    virtLevel: Float = 0f,
+    onVirtChange: (Float) -> Unit = {},
+    customPresets: List<String> = emptyList(),
+    onSavePreset: (String) -> Unit = {},
+    onDeletePreset: (String) -> Unit = {},
+    onResetOutput: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    var newName by remember { mutableStateOf("") }
+    var customs by remember(customPresets) { mutableStateOf(customPresets) }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF151822), contentColor = Color.White) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
@@ -327,9 +324,27 @@ fun EqualizerBottomSheet(
                 Text("معادل الصوت ومضخم البيز", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Icon(Icons.Rounded.GraphicEq, null, tint = LocalSpider.current.primary)
             }
+            Text("المؤثرات تعمل فقط عند تحريك الأشرطة — وهي مطفأة افتراضياً لضمان صوت نقي على البلوتوث.", fontSize = 11.sp, color = Color.White.copy(alpha = 0.6f))
             Row(Modifier.fillMaxWidth().horizontalScrollSafe(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("عادي", "بيز قوي", "بوب", "هيب هوب", "صافي").forEach { p ->
                     GlassCategoryPill(p, false) { onPresetSelect(p) }
+                }
+                customs.forEach { p ->
+                    GlassCategoryPill("⭐ $p", false) { onPresetSelect(p) }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = newName, onValueChange = { newName = it.take(18).replace("|", "").replace(",", "") },
+                    label = { Text("اسم إعداد جديد") }, singleLine = true, modifier = Modifier.weight(1f)
+                )
+                GlassCategoryPill("حفظ", true) {
+                    if (newName.isNotBlank()) { onSavePreset(newName.trim()); customs = (customs + newName.trim()).distinct(); newName = "" }
+                }
+            }
+            if (customs.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().horizontalScrollSafe(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    customs.forEach { p -> GlassCategoryPill("🗑 حذف $p", false) { onDeletePreset(p); customs = customs - p } }
                 }
             }
             Column {
@@ -342,6 +357,20 @@ fun EqualizerBottomSheet(
                     colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = SpiderCyan)
                 )
             }
+            Column {
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                    Text("تعزيز البيز (Bass Boost)", fontSize = 13.sp, color = SpiderCyan)
+                    Text("${(bassLevel * 100).toInt()}%", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+                Slider(value = bassLevel, onValueChange = onBassChange, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = SpiderCyan))
+            }
+            Column {
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                    Text("مجسّم 3D (Virtualizer)", fontSize = 13.sp, color = SpiderCyan)
+                    Text("${(virtLevel * 100).toInt()}%", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+                Slider(value = virtLevel, onValueChange = onVirtChange, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = SpiderCyan))
+            }
             val freq = listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
             bandLevels.forEachIndexed { idx, level ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -352,6 +381,10 @@ fun EqualizerBottomSheet(
                     )
                 }
             }
+            Button(
+                onClick = onResetOutput, modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2F42))
+            ) { Text("🔄 إعادة ضبط مخرج الصوت (صوت نقي)", color = Color.White) }
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -544,7 +577,8 @@ data class SettingsUi(
     val totalPlays: Int,
     val hiddenFolders: List<String>,
     val allFilesGranted: Boolean,
-    val batteryLevel: Int
+    val batteryLevel: Int,
+    val controlsHideSec: Int = 4
 )
 
 class SettingsCallbacks(
@@ -561,7 +595,8 @@ class SettingsCallbacks(
     val onDeepScan: () -> Unit,
     val onCleaner: () -> Unit,
     val onGrantAllFiles: () -> Unit,
-    val onDriveMode: () -> Unit
+    val onDriveMode: () -> Unit,
+    val onControlsHide: (Int) -> Unit = {}
 )
 
 @Composable
@@ -605,25 +640,46 @@ fun SettingsSheet(ui: SettingsUi, cb: SettingsCallbacks, onDismiss: () -> Unit) 
             Text("تصميم التطبيق", color = ui.accent.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             SpiderLayoutTheme.entries.forEach { t ->
                 val sel = t == ui.theme
+                val tp = t.fixedPrimary ?: primary
+                val ts = t.fixedSecondary ?: ui.accent.secondary
                 Row(
                     Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                        .background(if (sel) primary.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f))
-                        .border(1.dp, if (sel) primary else Color.White.copy(alpha = 0.1f), androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                        .clickable { cb.onTheme(t) }.padding(12.dp),
+                        .background(if (sel) tp.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f))
+                        .border(if (sel) 2.dp else 1.dp, if (sel) tp else Color.White.copy(alpha = 0.1f), androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                        .clickable { cb.onTheme(t) }.padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(t.emoji, fontSize = 24.sp)
+                    // بطاقة معاينة حية مصغّرة للثيم
+                    Box(
+                        Modifier.size(width = 64.dp, height = 46.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                            .background(Brush.verticalGradient(listOf(t.bgTop, t.bgMid, t.bgBottom)))
+                            .border(1.dp, Color.White.copy(alpha = 0.15f), androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                    ) {
+                        Box(
+                            Modifier.align(Alignment.Center).offset(y = (-4).dp).size(width = 44.dp, height = 18.dp)
+                                .clip(themeShape(t, 6.dp)).background(Brush.verticalGradient(listOf(t.cardTop, t.cardBottom)))
+                                .border(1.dp, t.borderA, themeShape(t, 6.dp))
+                        )
+                        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(tp))
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(ts))
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.7f)))
+                        }
+                    }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(t.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text("${t.emoji} ${t.title}", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                         Text(t.tagline, color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
                     }
-                    if (sel) Icon(Icons.Rounded.CheckCircle, null, tint = primary)
+                    if (sel) Icon(Icons.Rounded.CheckCircle, null, tint = tp)
                 }
             }
 
             // استوديو الألوان
             Text("استوديو لون التمييز (Glass Accent)", color = ui.accent.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            if (ui.theme.fixedPrimary != null) {
+                Text("ℹ️ ثيم «${ui.theme.title}» له ألوانه الثابتة؛ لون التمييز يعمل مع الثيمات الأربعة الأولى.", color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
+            }
             Row(Modifier.fillMaxWidth().horizontalScrollSafe(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 AccentOption.entries.forEach { a ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { cb.onAccent(a) }) {
@@ -634,6 +690,13 @@ fun SettingsSheet(ui: SettingsUi, cb: SettingsCallbacks, onDismiss: () -> Unit) 
                         )
                         Text(a.label, fontSize = 9.sp, color = Color.White.copy(alpha = 0.75f))
                     }
+                }
+            }
+
+            Text("إخفاء أشرطة الفيديو تلقائياً", color = ui.accent.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Row(Modifier.fillMaxWidth().horizontalScrollSafe(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0 to "لا تختفي", 3 to "3 ث", 4 to "4 ث", 6 to "6 ث", 10 to "10 ث").forEach { (v, l) ->
+                    GlassCategoryPill(l, ui.controlsHideSec == v) { cb.onControlsHide(v) }
                 }
             }
 

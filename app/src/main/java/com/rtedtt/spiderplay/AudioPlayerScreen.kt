@@ -1,0 +1,497 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
+package com.rtedtt.spiderplay
+
+import android.app.Activity
+import android.app.PictureInPictureParams
+import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.media.AudioManager
+import android.net.Uri
+import android.util.Rational
+import android.util.TypedValue
+import android.view.LayoutInflater
+import android.view.TextureView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.max
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Dp
+
+
+// ───────────────────────── أدوات صغيرة مشتركة ─────────────────────────
+
+@Composable
+private fun SmallIconBtn(icon: ImageVector, desc: String, tint: Color, size: Dp = 40.dp, iconSize: Dp = 24.dp, onClick: () -> Unit) {
+    Box(Modifier.size(size).clip(CircleShape).clickable { onClick() }, contentAlignment = Alignment.Center) {
+        Icon(icon, desc, tint = tint, modifier = Modifier.size(iconSize))
+    }
+}
+
+/** صف التحكم بدون أي صندوق: عشوائي • -10 • السابق • تشغيل • التالي • +10 • تكرار. */
+@Composable
+private fun AudioControls(
+    exoPlayer: ExoPlayer,
+    shuffle: Boolean,
+    repeat: Int,
+    isPlaying: Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    playSize: Dp,
+    compact: Boolean
+) {
+    val accent = LocalSpider.current.primary
+    val idle = Color.White.copy(alpha = 0.72f)
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        SmallIconBtn(Icons.Rounded.Shuffle, "عشوائي", if (shuffle) accent else idle, iconSize = 22.dp) {
+            exoPlayer.shuffleModeEnabled = !exoPlayer.shuffleModeEnabled
+        }
+        val skipMs = if (exoPlayer.duration > 15 * 60_000L) 15_000L else 10_000L
+        if (!compact) SmallIconBtn(Icons.Rounded.Replay10, "-${skipMs / 1000}", idle, iconSize = 26.dp) {
+            exoPlayer.seekTo((exoPlayer.currentPosition - skipMs).coerceAtLeast(0))
+        }
+        SmallIconBtn(Icons.Rounded.SkipPrevious, "السابق", Color.White, size = 46.dp, iconSize = 34.dp, onClick = onPrevious)
+        ThemedPlayButton(isPlaying = isPlaying, onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }, size = playSize)
+        SmallIconBtn(Icons.Rounded.SkipNext, "التالي", Color.White, size = 46.dp, iconSize = 34.dp, onClick = onNext)
+        if (!compact) SmallIconBtn(Icons.Rounded.Forward10, "+${skipMs / 1000}", idle, iconSize = 26.dp) {
+            exoPlayer.seekTo((exoPlayer.currentPosition + skipMs).coerceAtMost(exoPlayer.duration.coerceAtLeast(0L)))
+        }
+        SmallIconBtn(
+            if (repeat == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "تكرار",
+            if (repeat == Player.REPEAT_MODE_OFF) idle else accent, iconSize = 22.dp
+        ) {
+            exoPlayer.repeatMode = when (exoPlayer.repeatMode) {
+                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                else -> Player.REPEAT_MODE_OFF
+            }
+        }
+    }
+}
+
+private class ToolItem(val icon: ImageVector?, val label: String, val text: String?, val active: Boolean, val tint: Color?, val onClick: () -> Unit)
+
+/** شريط الأدوات: أيقونات صغيرة، أو "لوحة أيقونات" بأسماء (ثيم Noir). */
+@Composable
+private fun AudioToolsRow(labeled: Boolean, tools: List<ToolItem>) {
+    val accent = LocalSpider.current.primary
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+        tools.forEach { t ->
+            val col = t.tint ?: if (t.active) accent else Color.White.copy(alpha = 0.82f)
+            Column(
+                Modifier.clip(RoundedCornerShape(12.dp)).clickable { t.onClick() }.padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (t.icon != null) Icon(t.icon, t.label, tint = col, modifier = Modifier.size(if (labeled) 22.dp else 24.dp))
+                else Text(t.text ?: "", color = col, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.height(if (labeled) 22.dp else 24.dp).wrapContentHeight())
+                if (labeled) Text(t.label, color = col.copy(alpha = 0.85f), fontSize = 10.sp, maxLines = 1)
+            }
+        }
+    }
+}
+
+// ───────────────────────── المشغل المصغر (نحيف وحديث) ─────────────────────────
+
+@Composable
+fun AudioMiniPlayer(
+    item: MediaItemModel,
+    isPlaying: Boolean,
+    progress: Float,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    onOpenFull: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val spider = LocalSpider.current
+    val t = spider.theme
+    val noir = t == SpiderLayoutTheme.NOIR_VINYL
+    val roundArt = noir || t == SpiderLayoutTheme.NEUMORPH_MINIMAL || t == SpiderLayoutTheme.OCEAN_ABYSS
+    val h = t.miniHeight.dp
+    GlassCard(modifier.fillMaxWidth().height(h), cornerRadius = if (t.shape == ShapeKind.ROUND) 22.dp else 14.dp, fillAlpha = 0.25f, solidBackdrop = true, onClick = onOpenFull) {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.weight(1f).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                MediaThumbnailBox(item, Modifier.size(h - 20.dp), if (roundArt) 300 else 10)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        item.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1,
+                        modifier = Modifier.basicMarquee(),
+                        fontFamily = if (t == SpiderLayoutTheme.CYBER_DECK) FontFamily.Monospace else if (t.serif) FontFamily.Serif else FontFamily.Default
+                    )
+                    Text(
+                        if (item.isVideo) "🎬 MV • ${item.subtitle}" else item.subtitle,
+                        color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (noir) {
+                            Box(
+                                Modifier.size(34.dp).clip(CircleShape).border(1.5.dp, spider.primary, CircleShape).clickable { onTogglePlay() },
+                                contentAlignment = Alignment.Center
+                            ) { Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "تشغيل", tint = spider.primary, modifier = Modifier.size(20.dp)) }
+                        } else {
+                            IconButton(onClick = onTogglePlay, modifier = Modifier.size(38.dp)) {
+                                Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "تشغيل", tint = Color.White, modifier = Modifier.size(26.dp))
+                            }
+                        }
+                        IconButton(onClick = onNext, modifier = Modifier.size(38.dp)) {
+                            Icon(Icons.Rounded.SkipNext, "التالي", tint = Color.White, modifier = Modifier.size(24.dp))
+                        }
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                ThemedMiniProgress(progress)
+            }
+        }
+    }
+}
+
+// ───────────────────────── مشغل الصوت الكامل ─────────────────────────
+
+@OptIn(UnstableApi::class)
+@Composable
+fun FullScreenAudioPlayer(
+    exoPlayer: ExoPlayer,
+    item: MediaItemModel,
+    prefs: SpiderPrefsManager,
+    isPlaying: Boolean,
+    currentPos: Long,
+    duration: Long,
+    speed: Float,
+    isFavorite: Boolean,
+    isMvVideoVisible: Boolean,
+    sleepRemainingMin: Int?,
+    onToggleMvVideo: () -> Unit,
+    onExpandFullVideo: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onSpeedChange: (Float) -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    onEditTags: () -> Unit,
+    onTrim: () -> Unit,
+    onDriveMode: () -> Unit,
+    onShowInfo: () -> Unit,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val spider = LocalSpider.current
+    val theme = spider.theme
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val palette = remember(item.uniqueKey) { paletteForItem(item) }
+    val accent = spider.primary
+
+    var shuffle by remember { mutableStateOf(exoPlayer.shuffleModeEnabled) }
+    var repeat by remember { mutableIntStateOf(exoPlayer.repeatMode) }
+    DisposableEffect(exoPlayer) {
+        val l = object : Player.Listener {
+            override fun onShuffleModeEnabledChanged(e: Boolean) { shuffle = e }
+            override fun onRepeatModeChanged(m: Int) { repeat = m }
+        }
+        exoPlayer.addListener(l)
+        onDispose { exoPlayer.removeListener(l) }
+    }
+
+    // الكلمات
+    var lyrics by remember(item.uniqueKey) { mutableStateOf<List<LrcLine>>(emptyList()) }
+    var showLyrics by remember(item.uniqueKey) { mutableStateOf(false) }
+    var moreMenu by remember { mutableStateOf(false) }
+    suspend fun setLyrics(text: String?) {
+        lyrics = if (text.isNullOrBlank()) emptyList() else withContext(Dispatchers.Default) { parseLrc(text) }
+    }
+    LaunchedEffect(item.uniqueKey) {
+        val link = prefs.getLink("lrc", item.uniqueKey)
+        val text = if (link != null) readUriText(context, Uri.parse(link))
+        else withContext(Dispatchers.IO) { readSiblingText(item, listOf("lrc")) }
+        setLyrics(text)
+    }
+    val lrcPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            prefs.setLink("lrc", item.uniqueKey, uri.toString())
+            scope.launch { setLyrics(readUriText(context, uri)); showLyrics = true }
+        }
+    }
+
+    val halo = rememberPhase(isPlaying, 1600)
+    val safeDuration = duration.coerceAtLeast(1L)
+    val frac = (currentPos.toFloat() / safeDuration).coerceIn(0f, 1f)
+    val seedVal = remember(item.uniqueKey) { abs(item.title.hashCode() % 97) }
+    val rimColor = if (theme == SpiderLayoutTheme.CLASSIC_VINYL) Color(0xFFD4B06A) else accent
+    val labelTint: Color? = if (theme == SpiderLayoutTheme.NOIR_VINYL) Color(0xFFE63946) else null
+    val seekBy: (Long) -> Unit = { d -> exoPlayer.seekTo((exoPlayer.currentPosition + d).coerceIn(0L, safeDuration)) }
+
+    @Composable
+    fun MoreMenu() {
+        Box {
+            IconButton(onClick = { moreMenu = true }) { Icon(Icons.Rounded.MoreVert, "المزيد", tint = Color.White) }
+            DropdownMenu(moreMenu, { moreMenu = false }, containerColor = Color(0xFF1A1E2B)) {
+                DropdownMenuItem(text = { Text("إضافة لقائمة تشغيل", color = Color.White) }, onClick = { moreMenu = false; onAddToPlaylist() })
+                DropdownMenuItem(text = { Text("تعديل الوسوم والغلاف", color = Color.White) }, onClick = { moreMenu = false; onEditTags() })
+                DropdownMenuItem(text = { Text("قص / نغمة رنين ✂️", color = Color.White) }, onClick = { moreMenu = false; onTrim() })
+                DropdownMenuItem(text = { Text("تحميل ملف كلمات .lrc", color = Color.White) }, onClick = { moreMenu = false; lrcPicker.launch(arrayOf("*/*")) })
+                DropdownMenuItem(text = { Text("معلومات الملف", color = Color.White) }, onClick = { moreMenu = false; onShowInfo() })
+                DropdownMenuItem(text = { Text("🚗 وضع القيادة", color = Color.White) }, onClick = { moreMenu = false; onDriveMode() })
+            }
+        }
+    }
+
+    ThemedBackground(palette.primaryGlow, palette.secondaryGlow) {
+        if (isLandscape) {
+            // ── الوضع الأفقي: أدوات مدمجة يسار + أسطوانة وذراع يمين بلا فراغات ──
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceEvenly) {
+                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                            SmallIconBtn(Icons.Rounded.KeyboardArrowDown, "تصغير", Color.White, iconSize = 30.dp, onClick = onClose)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                SmallIconBtn(if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "مفضلة", if (isFavorite) accent else Color.White, onClick = onToggleFavorite)
+                                SmallIconBtn(Icons.Rounded.QueueMusic, "القائمة", Color.White, onClick = onOpenQueue)
+                                SmallIconBtn(Icons.Rounded.GraphicEq, "معادل", SpiderCyan, onClick = onOpenEqualizer)
+                                MoreMenu()
+                            }
+                        }
+                        Column {
+                            Text(
+                                item.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                                modifier = Modifier.basicMarquee(), fontFamily = if (theme.serif) FontFamily.Serif else FontFamily.Default
+                            )
+                            Text(item.subtitle, color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 1)
+                        }
+                        Column {
+                            ThemedSeekBar(frac, { exoPlayer.seekTo((it * safeDuration).toLong()) }, seed = seedVal)
+                            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                                Text(formatDuration(currentPos), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                                Text(formatDuration(duration), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                            }
+                        }
+                        AudioControls(exoPlayer, shuffle, repeat, isPlaying, onPrevious, onNext, playSize = 54.dp, compact = true)
+                    }
+                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        VinylTurntableWithTonearm(
+                            item = item, isPlaying = isPlaying, progress = frac, onSeekBy = seekBy,
+                            modifier = Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true),
+                            rim = rimColor, labelTint = labelTint
+                        )
+                    }
+                }
+            }
+        } else {
+            // ── الوضع الرأسي ──
+            Column(
+                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 8.dp).verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    IconButton(onClick = onClose) { Icon(Icons.Rounded.KeyboardArrowDown, "تصغير", tint = Color.White, modifier = Modifier.size(32.dp)) }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(if (item.isVideo) "مشغل MV الهجين" else "قيد التشغيل الآن", color = Color.White.copy(alpha = 0.9f), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        if (sleepRemainingMin != null) Text("💤 إيقاف بعد $sleepRemainingMin د", color = SpiderCyan, fontSize = 11.sp)
+                    }
+                    MoreMenu()
+                }
+
+                if (item.isVideo) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        GlassCategoryPill("🎬 فيديو MV", isMvVideoVisible) { if (!isMvVideoVisible) onToggleMvVideo() }
+                        GlassCategoryPill("🎧 صوت فقط", !isMvVideoVisible) { if (isMvVideoVisible) onToggleMvVideo() }
+                        GlassCategoryPill("⛶ فيديو كامل", false, onExpandFullVideo)
+                    }
+                }
+
+                // منصّة العرض: كلمات / MV / أو عرض الثيم
+                val showMv = item.isVideo && isMvVideoVisible
+                if (showLyrics || showMv) {
+                    GlassCard(Modifier.fillMaxWidth().height(300.dp), cornerRadius = 28.dp, fillAlpha = 0.16f) {
+                        when {
+                            showLyrics && lyrics.isNotEmpty() -> LyricsView(lyrics, currentPos, { exoPlayer.seekTo(it) }, Modifier.fillMaxSize())
+                            showLyrics -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(20.dp)) {
+                                    Text("لا توجد كلمات متزامنة لهذا المقطع", color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("ضع ملف .lrc بنفس اسم الأغنية أو اختره يدوياً", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, textAlign = TextAlign.Center)
+                                    Spacer(Modifier.height(10.dp))
+                                    Button(onClick = { lrcPicker.launch(arrayOf("*/*")) }, colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text("اختيار ملف .lrc", color = Color.White) }
+                                }
+                            }
+                            else -> AndroidView(
+                                factory = { ctx ->
+                                    (LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false) as PlayerView).apply {
+                                        player = exoPlayer; useController = false
+                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                    }
+                                },
+                                update = { it.player = exoPlayer },
+                                onRelease = { it.player = null },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                } else {
+                    when (theme.player) {
+                        PlayerKind.VINYL -> VinylTurntableWithTonearm(
+                            item = item, isPlaying = isPlaying, progress = frac, onSeekBy = seekBy,
+                            modifier = Modifier.fillMaxWidth(if (theme == SpiderLayoutTheme.NOIR_VINYL) 1f else 0.94f),
+                            rim = rimColor, labelTint = labelTint
+                        )
+                        PlayerKind.STACK -> StackedArt(item, rotated = true)
+                        PlayerKind.LAYERED -> StackedArt(item, rotated = false)
+                        PlayerKind.FRAMED -> GoldFramedArt(item)
+                        PlayerKind.RING -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { RingArt(item, frac, 276.dp) }
+                        PlayerKind.COVER -> Box(Modifier.fillMaxWidth().height(300.dp), contentAlignment = Alignment.Center) {
+                            if (!spider.saver && theme != SpiderLayoutTheme.CINEMA_DARK) {
+                                Box(
+                                    Modifier.size(300.dp)
+                                        .graphicsLayer { val sc = if (isPlaying) 0.96f + 0.1f * kotlin.math.abs(kotlin.math.sin(halo.value * 2 * PI.toFloat() / 2f)) else 1f; scaleX = sc; scaleY = sc }
+                                        .clip(RoundedCornerShape(34.dp))
+                                        .background(Brush.radialGradient(listOf(palette.primaryGlow.copy(alpha = 0.35f), Color.Transparent)))
+                                )
+                            }
+                            GlassCard(Modifier.size(265.dp), cornerRadius = 28.dp, fillAlpha = 0.16f) {
+                                MediaThumbnailBox(item, Modifier.fillMaxSize(), 28, 512)
+                            }
+                        }
+                    }
+                }
+
+                // العنوان
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        item.title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 12.dp).basicMarquee(),
+                        fontFamily = if (theme.serif) FontFamily.Serif else FontFamily.Default
+                    )
+                    Text(item.subtitle, color = Color.White.copy(alpha = 0.72f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+
+                // شريط التقديم + التحكم (بدون صندوق)
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
+                        ThemedSeekBar(frac, { exoPlayer.seekTo((it * safeDuration).toLong()) }, seed = seedVal)
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.SpaceBetween) {
+                            Text(formatDuration(currentPos), color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp)
+                            Text(formatDuration(duration), color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        AudioControls(exoPlayer, shuffle, repeat, isPlaying, onPrevious, onNext, playSize = 64.dp, compact = false)
+                    }
+                }
+
+                // الأدوات
+                AudioToolsRow(
+                    labeled = theme.nav == NavKind.NOIR_DOCK,
+                    tools = listOf(
+                        ToolItem(if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "مفضلة", null, isFavorite, null, onToggleFavorite),
+                        ToolItem(Icons.Rounded.Lyrics, "كلمات", null, showLyrics, null) { showLyrics = !showLyrics },
+                        ToolItem(Icons.Rounded.QueueMusic, "القائمة", null, false, null, onOpenQueue),
+                        ToolItem(Icons.Rounded.GraphicEq, "معادل", null, false, SpiderCyan, onOpenEqualizer),
+                        ToolItem(Icons.Rounded.Timer, "نوم", null, sleepRemainingMin != null, null, onOpenSleepTimer),
+                        ToolItem(null, "سرعة", "${speed}x", false, SpiderCyan) {
+                            onSpeedChange(if (speed == 1.0f) 1.25f else if (speed == 1.25f) 1.5f else 1.0f)
+                        }
+                    )
+                )
+
+                // المصوّر الحي / عدّادات VU
+                if (theme == SpiderLayoutTheme.CLASSIC_VINYL) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        VuMeter(isPlaying, Modifier.size(width = 140.dp, height = 62.dp), 1)
+                        VuMeter(isPlaying, Modifier.size(width = 140.dp, height = 62.dp), 5)
+                    }
+                } else if (theme.player == PlayerKind.COVER) {
+                    LiveVisualizer(isPlaying, Modifier.fillMaxWidth().height(40.dp))
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+    }
+}

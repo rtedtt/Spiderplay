@@ -51,11 +51,153 @@ import kotlin.math.sin
 
 // ───────────────────────── الثيمات واللهجات اللونية ─────────────────────────
 
-enum class SpiderLayoutTheme(val title: String, val tagline: String, val emoji: String) {
-    VISION_GLASS("زجاجي visionOS", "بطاقات عائمة شفافة + كبسولة سفلية + هالة الغلاف", "🪟"),
-    CYBER_DECK("سطح سايبربانك HUD", "زوايا مقصوصة + شريط قياسات + قيادة أوامر سفلية", "🤖"),
-    CLASSIC_VINYL("استوديو كلاسيك", "رَف أجهزة خشبي + مشغل أسطوانات دائم + عدّاد VU", "📻"),
-    CINEMA_DARK("سينما OLED", "أسود كامل + ملصقات عريضة + صفوف أفقية", "🎬")
+enum class ShapeKind { ROUND, CUT, TIGHT, CINEMA, FRAME, SOFT }
+enum class NavKind { CAPSULE, HUD, RACK, FLAT, NOIR_DOCK, CENTER_ACTION, GOLD_BAR, EMERALD_TABS, WAVE_PILL, NEUMORPH, UNDERLINE }
+enum class PlayerKind { COVER, VINYL, STACK, LAYERED, FRAMED, RING }
+enum class SeekKind { LINE, LASER, WAVEFORM, TICKS, SINE, GOLD, NEUMORPH }
+enum class HomeKind { HERO_ROW, HUD, DECK, POSTERS, EDITORIAL, STACK_HERO, FRAMED, STATS, RING, RECENTS }
+
+/**
+ * كل ثيم = "مواصفات" كاملة: خلفية + بطاقات + حدود + شكل + شريط تنقل + مشغل صوت + شريط تقديم + تخطيط الرئيسية.
+ * الأسماء (name) ثابتة => الثيمات القديمة تبقى محفوظة عند التحديث من v3.5.
+ */
+enum class SpiderLayoutTheme(
+    val title: String,
+    val tagline: String,
+    val emoji: String,
+    val bgTop: Color,
+    val bgMid: Color,
+    val bgBottom: Color,
+    val cardTop: Color,
+    val cardBottom: Color,
+    val borderA: Color,
+    val borderB: Color,
+    val accentBorder: Boolean = false,
+    val translucent: Boolean = false,
+    val fixedPrimary: Color? = null,
+    val fixedSecondary: Color? = null,
+    val shape: ShapeKind = ShapeKind.ROUND,
+    val nav: NavKind = NavKind.CAPSULE,
+    val player: PlayerKind = PlayerKind.COVER,
+    val seek: SeekKind = SeekKind.LINE,
+    val home: HomeKind = HomeKind.HERO_ROW,
+    val filledPill: Boolean = false,
+    val miniHeight: Int = 58,
+    val serif: Boolean = false
+) {
+    VISION_GLASS(
+        "زجاجي visionOS", "كبسولات شفافة عائمة + هالة الغلاف الديناميكية", "🪟",
+        bgTop = Color(0xFF151822), bgMid = Color(0xFF0E1118), bgBottom = Color(0xFF080A0E),
+        cardTop = Color(0xFF232838), cardBottom = Color(0xFF141720),
+        borderA = Color(0x5CFFFFFF), borderB = Color(0x14FFFFFF),
+        translucent = true, nav = NavKind.CAPSULE, player = PlayerKind.COVER, seek = SeekKind.LINE,
+        home = HomeKind.HERO_ROW, miniHeight = 56
+    ),
+    CYBER_DECK(
+        "سطح سايبربانك HUD", "خط ليزر نيون نحيف + شريط قياسات HUD زاوي", "🤖",
+        bgTop = Color(0xFF04060C), bgMid = Color(0xFF04060C), bgBottom = Color(0xFF04060C),
+        cardTop = Color(0xFF0A101C), cardBottom = Color(0xFF0A101C),
+        borderA = Color(0x33FFFFFF), borderB = Color(0x14FFFFFF),
+        accentBorder = true, shape = ShapeKind.CUT, nav = NavKind.HUD, player = PlayerKind.COVER,
+        seek = SeekKind.LASER, home = HomeKind.HUD, filledPill = true, miniHeight = 46
+    ),
+    CLASSIC_VINYL(
+        "استوديو كلاسيك", "رَف أنالوج دافئ + مشغل أسطوانات مع ذراع متحركة", "📻",
+        bgTop = Color(0xFF2E1E12), bgMid = Color(0xFF1B1109), bgBottom = Color(0xFF0F0905),
+        cardTop = Color(0xFF3A2616), cardBottom = Color(0xFF22150B),
+        borderA = Color(0xFFD4B06A), borderB = Color(0xFF6B4A22),
+        shape = ShapeKind.TIGHT, nav = NavKind.RACK, player = PlayerKind.VINYL, seek = SeekKind.LINE,
+        home = HomeKind.DECK, filledPill = true, miniHeight = 56
+    ),
+    CINEMA_DARK(
+        "سينما OLED", "أسود كامل + ملصقات عريضة + واجهة تختفي تلقائياً", "🎬",
+        bgTop = Color(0xFF000000), bgMid = Color(0xFF000000), bgBottom = Color(0xFF000000),
+        cardTop = Color(0xFF0B0B0B), cardBottom = Color(0xFF0B0B0B),
+        borderA = Color(0x1FFFFFFF), borderB = Color(0x1FFFFFFF),
+        shape = ShapeKind.CINEMA, nav = NavKind.FLAT, player = PlayerKind.COVER, seek = SeekKind.LINE,
+        home = HomeKind.POSTERS, miniHeight = 52
+    ),
+    NOIR_VINYL(
+        "نوار فينيل الفاخر", "أسود فاحم + قرمزي متوهج + أسطوانة كاملة وذراع بإبرة حمراء", "🖤",
+        bgTop = Color(0xFF08080A), bgMid = Color(0xFF0B0608), bgBottom = Color(0xFF000000),
+        cardTop = Color(0xFF150A0D), cardBottom = Color(0xFF0C0709),
+        borderA = Color(0x73E63946), borderB = Color(0x1AE63946),
+        fixedPrimary = Color(0xFFE63946), fixedSecondary = Color(0xFFFF6B6B),
+        nav = NavKind.NOIR_DOCK, player = PlayerKind.VINYL, seek = SeekKind.WAVEFORM,
+        home = HomeKind.EDITORIAL, filledPill = true, miniHeight = 56, serif = true
+    ),
+    CRIMSON_AURA(
+        "وهج الغروب الزجاجي", "قرمزي ← عنبري + زجاج متجمد + أزرار متوهجة", "🌇",
+        bgTop = Color(0xFF1F0505), bgMid = Color(0xFF4A0D0A), bgBottom = Color(0xFF9A3412),
+        cardTop = Color(0xFF4A1210), cardBottom = Color(0xFF2A0907),
+        borderA = Color(0x59FFB38A), borderB = Color(0x14FFB38A),
+        translucent = true, fixedPrimary = Color(0xFFFF4B3E), fixedSecondary = Color(0xFFFF9F43),
+        nav = NavKind.CENTER_ACTION, player = PlayerKind.STACK, seek = SeekKind.TICKS,
+        home = HomeKind.STACK_HERO, filledPill = true, miniHeight = 56
+    ),
+    MIDNIGHT_GOLD(
+        "منتصف الليل الملكي", "كحلي ملكي + أطر هندسية ذهبية + زوايا مذهّبة", "👑",
+        bgTop = Color(0xFF091020), bgMid = Color(0xFF0B1530), bgBottom = Color(0xFF060B18),
+        cardTop = Color(0xFF101A33), cardBottom = Color(0xFF0A1226),
+        borderA = Color(0xD9D4AF37), borderB = Color(0x59D4AF37),
+        fixedPrimary = Color(0xFFD4AF37), fixedSecondary = Color(0xFFF5B301),
+        shape = ShapeKind.FRAME, nav = NavKind.GOLD_BAR, player = PlayerKind.FRAMED, seek = SeekKind.GOLD,
+        home = HomeKind.FRAMED, filledPill = true, miniHeight = 54, serif = true
+    ),
+    EMERALD_VELVET(
+        "الزمرد الداكن", "بطاقات زمردية متراكبة + إضاءة نعناعية + أقسام منظمة", "💎",
+        bgTop = Color(0xFF041A14), bgMid = Color(0xFF052E22), bgBottom = Color(0xFF021210),
+        cardTop = Color(0xFF064E3B), cardBottom = Color(0xFF053B2D),
+        borderA = Color(0x8010B981), borderB = Color(0x1F10B981),
+        fixedPrimary = Color(0xFF10B981), fixedSecondary = Color(0xFF6EE7B7),
+        nav = NavKind.EMERALD_TABS, player = PlayerKind.LAYERED, seek = SeekKind.LINE,
+        home = HomeKind.STATS, filledPill = true, miniHeight = 56
+    ),
+    OCEAN_ABYSS(
+        "أعماق المحيط", "تدرّج تركوازي عميق + بطاقات ساحلية + شريط موجي", "🌊",
+        bgTop = Color(0xFF041B29), bgMid = Color(0xFF07344A), bgBottom = Color(0xFF0E7490),
+        cardTop = Color(0xFF0F4C63), cardBottom = Color(0xFF0A3347),
+        borderA = Color(0x6667E8F9), borderB = Color(0x1A67E8F9),
+        translucent = true, fixedPrimary = Color(0xFF22D3EE), fixedSecondary = Color(0xFF2DD4BF),
+        nav = NavKind.WAVE_PILL, player = PlayerKind.COVER, seek = SeekKind.SINE,
+        home = HomeKind.HERO_ROW, filledPill = true, miniHeight = 56
+    ),
+    NEUMORPH_MINIMAL(
+        "نيومورفيزم انسيابي", "أسطح ناعمة بارزة + حلقة تقدّم حول الغلاف + أزرار هادئة", "🌙",
+        bgTop = Color(0xFF212838), bgMid = Color(0xFF1B212E), bgBottom = Color(0xFF161B26),
+        cardTop = Color(0xFF283044), cardBottom = Color(0xFF1D2333),
+        borderA = Color(0x1AFFFFFF), borderB = Color(0x05FFFFFF),
+        fixedPrimary = Color(0xFF9FB4FF), fixedSecondary = Color(0xFFE2E8F0),
+        shape = ShapeKind.SOFT, nav = NavKind.NEUMORPH, player = PlayerKind.RING, seek = SeekKind.NEUMORPH,
+        home = HomeKind.RING, miniHeight = 56
+    ),
+    LAVENDER_GLASS(
+        "لافندر زجاجي", "زجاج بنفسجي-أزرق حالم + أزرار وردية (مستوحى من التصميم الأول)", "🔮",
+        bgTop = Color(0xFF2B2A6B), bgMid = Color(0xFF3A2F86), bgBottom = Color(0xFF1B1A4A),
+        cardTop = Color(0xFF5A57C9), cardBottom = Color(0xFF3B3896),
+        borderA = Color(0x66FFFFFF), borderB = Color(0x1FFFFFFF),
+        translucent = true, fixedPrimary = Color(0xFFB79BFF), fixedSecondary = Color(0xFFF0ABFC),
+        nav = NavKind.CAPSULE, player = PlayerKind.COVER, seek = SeekKind.LINE,
+        home = HomeKind.HERO_ROW, miniHeight = 56
+    ),
+    AMBER_STUDIO(
+        "استوديو العنبر", "فحمي داكن + برتقالي دافئ + تبويب سفلي نظيف (مستوحى من Mume)", "🟠",
+        bgTop = Color(0xFF181A21), bgMid = Color(0xFF14161C), bgBottom = Color(0xFF0E0F13),
+        cardTop = Color(0xFF22252E), cardBottom = Color(0xFF1B1E26),
+        borderA = Color(0x14FFFFFF), borderB = Color(0x0AFFFFFF),
+        fixedPrimary = Color(0xFFFF8A1F), fixedSecondary = Color(0xFFFFB74D),
+        shape = ShapeKind.CINEMA, nav = NavKind.UNDERLINE, player = PlayerKind.COVER, seek = SeekKind.LINE,
+        home = HomeKind.RECENTS, filledPill = true, miniHeight = 54
+    ),
+    NEON_MAGENTA(
+        "نيون ماجنتا", "بنفسجي ليلي + ماجنتا متوهج + ليزر (مستوحى من Rling)", "💗",
+        bgTop = Color(0xFF110B24), bgMid = Color(0xFF1B0F36), bgBottom = Color(0xFF07050F),
+        cardTop = Color(0xFF241446), cardBottom = Color(0xFF150C2B),
+        borderA = Color(0x99FF2D95), borderB = Color(0x1FFF2D95),
+        fixedPrimary = Color(0xFFFF2D95), fixedSecondary = Color(0xFF7C4DFF),
+        nav = NavKind.UNDERLINE, player = PlayerKind.COVER, seek = SeekKind.LASER,
+        home = HomeKind.HERO_ROW, filledPill = true, miniHeight = 52
+    )
 }
 
 enum class AccentOption(val label: String, val primary: Color, val secondary: Color) {
@@ -72,8 +214,8 @@ data class SpiderSettings(
     val saver: Boolean = false,          // الحالة الفعلية (يدوي أو بطارية < 20%)
     val haptics: Boolean = true
 ) {
-    val primary: Color get() = accent.primary
-    val secondary: Color get() = accent.secondary
+    val primary: Color get() = theme.fixedPrimary ?: accent.primary
+    val secondary: Color get() = theme.fixedSecondary ?: accent.secondary
 }
 
 val LocalSpider = staticCompositionLocalOf { SpiderSettings() }
@@ -132,13 +274,13 @@ fun freeStorageText(): String = runCatching {
 
 // ───────────────────────── أشكال وخلفيات ─────────────────────────
 
-fun themeShape(theme: SpiderLayoutTheme, radius: Dp): Shape = when (theme) {
-    SpiderLayoutTheme.VISION_GLASS -> RoundedCornerShape(radius)
-    SpiderLayoutTheme.CYBER_DECK -> CutCornerShape(
-        topStart = radius * 0.6f, topEnd = 0.dp, bottomEnd = radius * 0.6f, bottomStart = 0.dp
-    )
-    SpiderLayoutTheme.CLASSIC_VINYL -> RoundedCornerShape(minOf(radius, 8.dp))
-    SpiderLayoutTheme.CINEMA_DARK -> RoundedCornerShape(minOf(radius, 12.dp))
+fun themeShape(theme: SpiderLayoutTheme, radius: Dp): Shape = when (theme.shape) {
+    ShapeKind.ROUND -> RoundedCornerShape(radius)
+    ShapeKind.CUT -> CutCornerShape(topStart = radius * 0.6f, topEnd = 0.dp, bottomEnd = radius * 0.6f, bottomStart = 0.dp)
+    ShapeKind.TIGHT -> RoundedCornerShape(minOf(radius, 8.dp))
+    ShapeKind.CINEMA -> RoundedCornerShape(minOf(radius, 12.dp))
+    ShapeKind.FRAME -> CutCornerShape(minOf(radius, 12.dp))
+    ShapeKind.SOFT -> RoundedCornerShape(radius + 4.dp)
 }
 
 @Composable
@@ -157,67 +299,6 @@ fun barLevel(index: Int, phase: Float): Float {
     val a = abs(sin(2.0 * PI * (phase * (1 + index % 3)) + index * 1.7)).toFloat()
     val b = abs(cos(2.0 * PI * phase * 2 + index * 0.9)).toFloat()
     return (0.18f + 0.55f * a + 0.27f * b).coerceIn(0.08f, 1f)
-}
-
-@Composable
-fun ThemedBackground(
-    primary: Color,
-    secondary: Color,
-    content: @Composable BoxScope.() -> Unit
-) {
-    val s = LocalSpider.current
-    when (s.theme) {
-        SpiderLayoutTheme.VISION_GLASS -> GlassAmbientBackground(primary, secondary, content)
-        SpiderLayoutTheme.CYBER_DECK -> Box(
-            Modifier.fillMaxSize().background(Color(0xFF04060C))
-        ) {
-            Canvas(Modifier.fillMaxSize()) {
-                val step = 30.dp.toPx()
-                var x = 0f
-                while (x < size.width) {
-                    drawLine(s.primary.copy(alpha = 0.07f), Offset(x, 0f), Offset(x, size.height), 1f)
-                    x += step
-                }
-                var y = 0f
-                while (y < size.height) {
-                    drawLine(s.primary.copy(alpha = 0.07f), Offset(0f, y), Offset(size.width, y), 1f)
-                    y += step
-                }
-                if (!s.saver) {
-                    var sy = 0f
-                    while (sy < size.height) {
-                        drawLine(Color.White.copy(alpha = 0.025f), Offset(0f, sy), Offset(size.width, sy), 1f)
-                        sy += 4.dp.toPx()
-                    }
-                }
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(s.primary.copy(alpha = 0.22f), Color.Transparent),
-                        center = Offset(size.width * 0.9f, 0f), radius = size.width * 0.8f
-                    ),
-                    radius = size.width * 0.8f, center = Offset(size.width * 0.9f, 0f)
-                )
-            }
-            content()
-        }
-        SpiderLayoutTheme.CLASSIC_VINYL -> Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(listOf(Color(0xFF2E1E12), Color(0xFF1B1109), Color(0xFF0F0905)))
-            )
-        ) {
-            Canvas(Modifier.fillMaxSize()) {
-                var x = 0f
-                var i = 0
-                while (x < size.width) {
-                    val a = 0.03f + 0.04f * abs(sin(i * 1.37f))
-                    drawLine(Color(0xFFB07A3A).copy(alpha = a), Offset(x, 0f), Offset(x, size.height), 1.5f)
-                    x += 7.dp.toPx(); i++
-                }
-            }
-            content()
-        }
-        SpiderLayoutTheme.CINEMA_DARK -> Box(Modifier.fillMaxSize().background(Color(0xFF000000)), content = content)
-    }
 }
 
 // ───────────────────────── عناصر خاصة بكل ثيم ─────────────────────────
@@ -393,112 +474,12 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
             color = if (s.theme == SpiderLayoutTheme.CLASSIC_VINYL) Color(0xFFF3E3B8) else Color.White,
             fontSize = if (s.theme == SpiderLayoutTheme.CINEMA_DARK) 19.sp else 16.sp,
             fontWeight = FontWeight.Bold,
-            fontFamily = if (s.theme == SpiderLayoutTheme.CYBER_DECK) FontFamily.Monospace else FontFamily.Default
+            fontFamily = when {
+                s.theme == SpiderLayoutTheme.CYBER_DECK -> FontFamily.Monospace
+                s.theme.serif -> FontFamily.Serif
+                else -> FontFamily.Default
+            }
         )
-    }
-}
-
-// ───────────────────────── شريط التنقل السفلي (لكل ثيم شكل) ─────────────────────────
-
-private val navItems = listOf(
-    Icons.Rounded.Home to "الرئيسية",
-    Icons.Rounded.Movie to "فيديو",
-    Icons.Rounded.MusicNote to "موسيقى",
-    Icons.Rounded.Folder to "المجلدات",
-    Icons.Rounded.Apps to "الأدوات"
-)
-
-@Composable
-fun ThemedBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    val s = LocalSpider.current
-    val haptic = rememberHaptic()
-    when (s.theme) {
-        SpiderLayoutTheme.VISION_GLASS -> GlassCard(
-            modifier = modifier.padding(horizontal = 20.dp, vertical = 10.dp).fillMaxWidth().height(58.dp),
-            cornerRadius = 29.dp, fillAlpha = 0.25f, solidBackdrop = true
-        ) {
-            Row(Modifier.fillMaxSize(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-                navItems.forEachIndexed { idx, p ->
-                    IconButton(onClick = { haptic(); onSelect(idx) }) {
-                        Icon(
-                            p.first, p.second,
-                            tint = if (selectedIndex == idx) s.primary else Color.White.copy(alpha = 0.72f),
-                            modifier = Modifier.size(if (selectedIndex == idx) 28.dp else 24.dp)
-                        )
-                    }
-                }
-            }
-        }
-        SpiderLayoutTheme.CYBER_DECK -> Row(
-            modifier = modifier.fillMaxWidth().background(Color(0xFF070B14))
-                .border(1.dp, s.primary.copy(alpha = 0.5f))
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            navItems.forEachIndexed { idx, p ->
-                val active = selectedIndex == idx
-                Column(
-                    Modifier.weight(1f).padding(horizontal = 3.dp)
-                        .clip(CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp))
-                        .background(if (active) s.primary.copy(alpha = 0.18f) else Color.Transparent)
-                        .border(1.dp, if (active) s.primary else Color.White.copy(alpha = 0.1f), CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp))
-                        .clickable { haptic(); onSelect(idx) }
-                        .padding(vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(p.first, p.second, tint = if (active) s.primary else Color.White.copy(alpha = 0.6f), modifier = Modifier.size(20.dp))
-                    Text(p.second, color = if (active) s.primary else Color.White.copy(alpha = 0.55f), fontSize = 9.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
-                }
-            }
-        }
-        SpiderLayoutTheme.CLASSIC_VINYL -> Row(
-            modifier = modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color(0xFF5A3D24), Color(0xFF2A1A0E))))
-                .border(1.dp, Color(0xFFD4B06A).copy(alpha = 0.6f))
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            navItems.forEachIndexed { idx, p ->
-                val active = selectedIndex == idx
-                Column(
-                    Modifier.weight(1f).clickable { haptic(); onSelect(idx) },
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        Modifier.size(width = 34.dp, height = 7.dp).clip(CircleShape)
-                            .background(if (active) Color(0xFFFFB347) else Color(0xFF3A2A18))
-                            .border(1.dp, Color(0xFF8B6A3A), CircleShape)
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Box(
-                        Modifier.size(width = 44.dp, height = 28.dp).clip(RoundedCornerShape(5.dp))
-                            .background(
-                                Brush.verticalGradient(
-                                    if (active) listOf(Color(0xFF8C8C8C), Color(0xFFD8D8D8)) else listOf(Color(0xFFE6E6E6), Color(0xFF8E8E8E))
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) { Icon(p.first, p.second, tint = Color(0xFF2A1A0E), modifier = Modifier.size(18.dp)) }
-                    Text(p.second, color = Color(0xFFF3E3B8), fontSize = 9.sp, maxLines = 1)
-                }
-            }
-        }
-        SpiderLayoutTheme.CINEMA_DARK -> Row(
-            modifier = modifier.fillMaxWidth().background(Color.Black)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            navItems.forEachIndexed { idx, p ->
-                val active = selectedIndex == idx
-                Column(
-                    Modifier.weight(1f).clickable { haptic(); onSelect(idx) }.padding(vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(p.first, p.second, tint = if (active) Color.White else Color.White.copy(alpha = 0.45f), modifier = Modifier.size(22.dp))
-                    if (active) Text(p.second, color = Color.White, fontSize = 10.sp)
-                }
-            }
-        }
     }
 }
 
@@ -683,60 +664,6 @@ fun FeaturedHero(
                     }
                 }
             }
-        }
-    }
-}
-
-/**
- * أقسام الصفحة الرئيسية التي تتغير بالكامل حسب الثيم:
- *  - Vision:  بطاقة مميزة + صف أحدث الفيديوهات
- *  - Cyber:   شريط قياسات HUD + بطاقة مقصوصة + صف أحدث الفيديوهات
- *  - Classic: مشغل أسطوانات دائم بالأعلى + رف الملفات
- *  - Cinema:  بطاقة عريضة + صفوف أفقية على طريقة Netflix
- */
-fun LazyListScope.themedHomeSections(
-    theme: SpiderLayoutTheme,
-    visible: List<MediaItemModel>,
-    featuredSource: List<MediaItemModel>,
-    current: MediaItemModel?,
-    isPlaying: Boolean,
-    progress: Float,
-    historyKeys: List<String>,
-    playCounts: Map<String, Int>,
-    battery: BatteryInfo,
-    selectedKeys: Set<String>,
-    showFeatured: Boolean,
-    onPlay: (MediaItemModel, Boolean) -> Unit,
-    onLongPress: (MediaItemModel) -> Unit,
-    onOpenCurrent: () -> Unit,
-    onTogglePlay: () -> Unit
-) {
-    val featured = current ?: featuredSource.firstOrNull()
-
-    if (theme == SpiderLayoutTheme.CYBER_DECK) {
-        item("hdr_telemetry") { TelemetryBar(visible.size, freeStorageText(), battery) }
-    }
-    if (theme == SpiderLayoutTheme.CLASSIC_VINYL) {
-        item("hdr_deck") { MiniTurntableDeck(current, isPlaying, progress, onTogglePlay, onOpenCurrent) }
-    }
-    if (showFeatured && featured != null && theme != SpiderLayoutTheme.CLASSIC_VINYL) {
-        item("hdr_featured") {
-            FeaturedHero(featured, onPlay = { onPlay(featured, false) }, onMv = { onPlay(featured, true) })
-        }
-    }
-
-    val videos = visible.filter { it.isVideo }
-    if (theme == SpiderLayoutTheme.CINEMA_DARK) {
-        val byKey = visible.associateBy { it.uniqueKey }
-        val continueWatching = historyKeys.mapNotNull { byKey[it] }.filter { it.isVideo }.take(12)
-        val mostPlayed = playCounts.entries.sortedByDescending { it.value }.mapNotNull { byKey[it.key] }.take(12)
-        item("car_continue") { CarouselRow("متابعة المشاهدة", continueWatching, selectedKeys, true, { onPlay(it, false) }, onLongPress) }
-        item("car_recent") { CarouselRow("أحدث الأفلام والفيديوهات", videos.take(14), selectedKeys, false, { onPlay(it, false) }, onLongPress) }
-        item("car_most") { CarouselRow("الأكثر تشغيلاً 🔥", mostPlayed, selectedKeys, false, { onPlay(it, false) }, onLongPress) }
-        item("car_music") { CarouselRow("موسيقى", visible.filter { !it.isVideo }.take(14), selectedKeys, false, { onPlay(it, false) }, onLongPress) }
-    } else if (theme != SpiderLayoutTheme.CLASSIC_VINYL) {
-        item("car_recent_simple") {
-            CarouselRow("أحدث الفيديوهات", videos.take(10), selectedKeys, false, { onPlay(it, false) }, onLongPress)
         }
     }
 }

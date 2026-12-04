@@ -30,6 +30,15 @@ object PlayerHolder {
 
     fun peek(): ExoPlayer? = player
 
+    /** يبدّل نوع المحتوى: موسيقى للصوت، أفلام للفيديو (يحسّن توجيه A2DP والـ offload). */
+    fun applyContentType(p: ExoPlayer, isVideo: Boolean) {
+        val type = if (isVideo) C.AUDIO_CONTENT_TYPE_MOVIE else C.AUDIO_CONTENT_TYPE_MUSIC
+        if (p.audioAttributes.contentType == type) return
+        p.setAudioAttributes(
+            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(type).build(), true
+        )
+    }
+
     fun get(context: Context): ExoPlayer {
         val app = context.applicationContext
         return player ?: synchronized(this) {
@@ -37,10 +46,11 @@ object PlayerHolder {
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA)
-                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                         .build(),
                     true
                 )
+                .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_LOCAL)
                 .build()
                 .also { p ->

@@ -35,7 +35,7 @@ class SpiderApp : Application(), ImageLoaderFactory {
         val limited: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(2)
         val app = this
         return ImageLoader.Builder(app)
-            .memoryCache { MemoryCache.Builder(app).maxSizePercent(0.25).build() }
+            .memoryCache { MemoryCache.Builder(app).maxSizePercent(0.20).build() }
             .diskCache {
                 DiskCache.Builder()
                     .directory(app.cacheDir.resolve("spider_thumbs"))
@@ -131,6 +131,12 @@ class SpiderPrefsManager(context: Context) {
     private val prefs = context.getSharedPreferences("spiderplay_v2_prefs", Context.MODE_PRIVATE)
 
     // المفضلة
+    // مساعدات عامة للإعدادات
+    fun getString(key: String, def: String?): String? = prefs.getString(key, def)
+    fun setString(key: String, v: String) { prefs.edit().putString(key, v).apply() }
+    fun getLong(key: String, def: Long): Long = prefs.getLong(key, def)
+    fun setLong(key: String, v: Long) { prefs.edit().putLong(key, v).apply() }
+
     fun getFavorites(): Set<String> = prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet()
     fun toggleFavorite(key: String): Set<String> {
         val cur = getFavorites().toMutableSet()

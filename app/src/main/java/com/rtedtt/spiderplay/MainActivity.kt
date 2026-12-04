@@ -4,8 +4,6 @@ import android.Manifest
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.audiofx.Equalizer
-import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -53,6 +51,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        /** يُضبط من الواجهة: يحفظ موضع الاستئناف فوراً عند onPause/إطفاء الشاشة. */
+        @Volatile var pauseHook: (() -> Unit)? = null
+    }
+
+    override fun onPause() {
+        runCatching { pauseHook?.invoke() }
+        super.onPause()
+    }
+
+    override fun onStop() {
+        runCatching { pauseHook?.invoke() }
+        super.onStop()
+    }
+
     var isVideoActive: Boolean = false
     private var pendingShortcut by mutableStateOf<String?>(null)
 
@@ -227,29 +240,46 @@ fun SpiderPlayApp(
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
     var lastTransitionAt by remember { mutableLongStateOf(0L) }
 
-    // معادل الصوت
-    var equalizer by remember { mutableStateOf<Equalizer?>(null) }
-    var loudnessEnhancer by remember { mutableStateOf<LoudnessEnhancer?>(null) }
+    // مؤثرات الصوت — كسولة بالكامل (إصلاح صمت البلوتوث A2DP)
+    val fx = remember { AudioFx() }
     var eqBands by remember { mutableStateOf(listOf(0.5f, 0.5f, 0.5f, 0.5f, 0.5f)) }
     var loudnessGain by remember { mutableFloatStateOf(0f) }
+    var bassLevel by remember { mutableFloatStateOf(0f) }
+    var virtLevel by remember { mutableFloatStateOf(0f) }
     var sleepRemainingMin by remember { mutableStateOf<Int?>(null) }
+    var ctrlHideSec by remember { mutableIntStateOf(prefs.getInt("ctrl_hide_sec", 4)) }
 
-    LaunchedEffect(currentItem?.uniqueKey) {
-        if (currentItem != null && equalizer == null) {
-            runCatching {
-                val sid = exoPlayer.audioSessionId
-                if (sid != 0) {
-                    equalizer = Equalizer(0, sid).apply { enabled = true }
-                    loudnessEnhancer = LoudnessEnhancer(sid).apply { enabled = true }
-                }
+    DisposableEffect(exoPlayer) {
+        val l = object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) { fx.bindSession(audioSessionId) }
+        }
+        exoPlayer.addListener(l)
+        onDispose { exoPlayer.removeListener(l); fx.releaseAll() }
+    }
+    // تبديل مخرج الصوت أثناء التشغيل (بلوتوث/سلكي) بسلاسة دون إعادة تشغيل المقطع
+    DisposableEffect(Unit) {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val cb = object : android.media.AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out android.media.AudioDeviceInfo>?) {
+                exoPlayer.volume = if (crossfadeSec == 0) 1f else exoPlayer.volume
+                fx.bindSession(exoPlayer.audioSessionId)
+            }
+            override fun onAudioDevicesRemoved(removedDevices: Array<out android.media.AudioDeviceInfo>?) {
+                fx.bindSession(exoPlayer.audioSessionId)
             }
         }
+        am.registerAudioDeviceCallback(cb, null)
+        onDispose { am.unregisterAudioDeviceCallback(cb) }
     }
+    // حفظ فوري لموضع الاستئناف عند الخروج/إطفاء الشاشة
     DisposableEffect(Unit) {
-        onDispose {
-            runCatching { equalizer?.release() }
-            runCatching { loudnessEnhancer?.release() }
+        MainActivity.pauseHook = {
+            val it = currentItem
+            if (it != null && (it.isVideo || exoPlayer.duration > 15 * 60_000L)) {
+                prefs.saveResumePosition(it.uniqueKey, exoPlayer.currentPosition.coerceAtLeast(0L))
+            }
         }
+        onDispose { MainActivity.pauseHook = null }
     }
     LaunchedEffect(skipSilence) { exoPlayer.skipSilenceEnabled = skipSilence }
     LaunchedEffect(crossfadeSec) { if (crossfadeSec == 0) exoPlayer.volume = 1f }
@@ -257,9 +287,20 @@ fun SpiderPlayApp(
     LaunchedEffect(sleepRemainingMin) {
         val mins = sleepRemainingMin
         if (mins != null && mins > 0) {
-            delay(60_000L)
-            val next = mins - 1
-            if (next <= 0) { exoPlayer.pause(); sleepRemainingMin = null } else sleepRemainingMin = next
+            if (mins == 1) {
+                // تلاشي تدريجي للصوت في آخر 15 ثانية قبل الإيقاف
+                delay(45_000L)
+                for (i in 15 downTo 1) {
+                    exoPlayer.volume = i / 15f
+                    delay(1000L)
+                }
+                exoPlayer.pause()
+                exoPlayer.volume = 1f
+                sleepRemainingMin = null
+            } else {
+                delay(60_000L)
+                sleepRemainingMin = mins - 1
+            }
         }
     }
     LaunchedEffect(showVideoOverlay, isPlaying) { onVideoStateChanged(showVideoOverlay && isPlaying) }
@@ -279,6 +320,8 @@ fun SpiderPlayApp(
                 val key = mediaItem?.mediaId
                 val item = key?.let { byKeyState[it] }
                 currentItem = item
+                if (item != null) PlayerHolder.applyContentType(exoPlayer, item.isVideo)
+                if (crossfadeSec == 0) exoPlayer.volume = 1f
                 lastTransitionAt = SystemClock.elapsedRealtime()
                 duration = exoPlayer.duration.coerceAtLeast(0L)
                 currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
@@ -311,7 +354,7 @@ fun SpiderPlayApp(
             listenMs += delta
             if (tick % 30 == 0) prefs.setTotalListenMs(listenMs)
             val item = currentItem
-            if (tick % 6 == 0 && item != null && item.isVideo) prefs.saveResumePosition(item.uniqueKey, currentPos)
+            if (tick % 6 == 0 && item != null && (item.isVideo || duration > 15 * 60_000L)) prefs.saveResumePosition(item.uniqueKey, currentPos)
 
             var wait = 300L
             val cf = crossfadeSec * 1000L
@@ -332,7 +375,7 @@ fun SpiderPlayApp(
     fun playFrom(list: List<MediaItemModel>, start: MediaItemModel, forceMv: Boolean = false) {
         val idx = list.indexOfFirst { it.uniqueKey == start.uniqueKey }.coerceAtLeast(0)
         var startPos = 0L
-        if (start.isVideo) {
+        if (start.isVideo || start.durationMs > 15 * 60_000L) {
             val saved = prefs.getResumePosition(start.uniqueKey)
             if (saved > 3000L && (start.durationMs <= 0L || saved < start.durationMs - 5000L)) startPos = saved
         }
@@ -720,12 +763,7 @@ fun SpiderPlayApp(
                     bandLevels = eqBands,
                     onBandChange = { idx, value ->
                         eqBands = eqBands.toMutableList().also { if (idx in it.indices) it[idx] = value }
-                        runCatching {
-                            equalizer?.let { eq ->
-                                val r = eq.bandLevelRange
-                                if (idx < eq.numberOfBands) eq.setBandLevel(idx.toShort(), (r[0] + value * (r[1] - r[0])).toInt().toShort())
-                            }
-                        }
+                        fx.bands = eqBands; fx.bindSession(exoPlayer.audioSessionId)
                     },
                     onPresetSelect = { preset ->
                         val vals = when (preset) {
@@ -733,18 +771,34 @@ fun SpiderPlayApp(
                             "بوب" -> listOf(0.45f, 0.65f, 0.75f, 0.68f, 0.55f)
                             "هيب هوب" -> listOf(0.88f, 0.72f, 0.48f, 0.60f, 0.75f)
                             "صافي" -> listOf(0.40f, 0.50f, 0.72f, 0.82f, 0.80f)
-                            else -> listOf(0.5f, 0.5f, 0.5f, 0.5f, 0.5f)
+                            else -> prefs.getString("eq_preset_$preset", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }?.takeIf { it.size == 5 }
+                                ?: listOf(0.5f, 0.5f, 0.5f, 0.5f, 0.5f)
                         }
                         eqBands = vals
-                        runCatching {
-                            equalizer?.let { eq ->
-                                val r = eq.bandLevelRange
-                                vals.forEachIndexed { i, v -> if (i < eq.numberOfBands) eq.setBandLevel(i.toShort(), (r[0] + v * (r[1] - r[0])).toInt().toShort()) }
-                            }
-                        }
+                        fx.bands = vals; fx.bindSession(exoPlayer.audioSessionId)
                     },
                     loudnessGain = loudnessGain,
-                    onLoudnessChange = { g -> loudnessGain = g; runCatching { loudnessEnhancer?.setTargetGain((g * 1500).toInt()) } },
+                    onLoudnessChange = { g -> loudnessGain = g; fx.loudness = g; fx.bindSession(exoPlayer.audioSessionId) },
+                    bassLevel = bassLevel,
+                    onBassChange = { g -> bassLevel = g; fx.bassStrength = g; fx.bindSession(exoPlayer.audioSessionId) },
+                    virtLevel = virtLevel,
+                    onVirtChange = { g -> virtLevel = g; fx.virtStrength = g; fx.bindSession(exoPlayer.audioSessionId) },
+                    customPresets = remember(showEq) { (prefs.getString("eq_custom_names", "") ?: "").split("|").filter { it.isNotBlank() } },
+                    onSavePreset = { name ->
+                        val names = ((prefs.getString("eq_custom_names", "") ?: "").split("|").filter { it.isNotBlank() } + name).distinct()
+                        prefs.setString("eq_custom_names", names.joinToString("|"))
+                        prefs.setString("eq_preset_$name", eqBands.joinToString(","))
+                    },
+                    onDeletePreset = { name ->
+                        val names = (prefs.getString("eq_custom_names", "") ?: "").split("|").filter { it.isNotBlank() && it != name }
+                        prefs.setString("eq_custom_names", names.joinToString("|"))
+                    },
+                    onResetOutput = {
+                        fx.resetAll()
+                        eqBands = List(5) { 0.5f }; loudnessGain = 0f; bassLevel = 0f; virtLevel = 0f
+                        exoPlayer.volume = 1f
+                        toast("تمت إعادة ضبط مخرج الصوت للوضع النقي")
+                    },
                     onDismiss = { showEq = false }
                 )
             }
@@ -800,7 +854,8 @@ fun SpiderPlayApp(
                 SettingsSheet(
                     ui = SettingsUi(
                         theme, accent, saverManual, saverActive, hapticsOn, shakeOn, skipSilence, crossfadeSec, listenMs,
-                        playCounts.values.sum(), hiddenFolders.toList(), allFilesAccessGranted(), battery.level
+                        playCounts.values.sum(), hiddenFolders.toList(), allFilesAccessGranted(), battery.level,
+                        controlsHideSec = ctrlHideSec
                     ),
                     cb = SettingsCallbacks(
                         onTheme = { themeName = it.name; prefs.setThemeName(it.name) },
@@ -827,7 +882,8 @@ fun SpiderPlayApp(
                             scope.launch { cleanerResult = scanForCleaner(allMedia) }
                         },
                         onGrantAllFiles = { allFilesLauncher.launch(allFilesAccessIntent(context)) },
-                        onDriveMode = { showDrive = true }
+                        onDriveMode = { showDrive = true },
+                        onControlsHide = { v -> ctrlHideSec = v; prefs.setInt("ctrl_hide_sec", v) }
                     ),
                     onDismiss = { showSettings = false }
                 )

@@ -309,10 +309,10 @@ fun LibraryScreen(
                 }
             }
 
-            if (theme == SpiderLayoutTheme.VISION_GLASS) {
+            if (theme.nav == NavKind.CAPSULE || theme.nav == NavKind.WAVE_PILL || theme.nav == NavKind.NEUMORPH || theme.nav == NavKind.EMERALD_TABS || theme.nav == NavKind.CENTER_ACTION) {
                 Box(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (current != null) 165.dp else 95.dp)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xFF080A0E).copy(alpha = 0.88f), Color(0xFF080A0E).copy(alpha = 0.98f))))
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, theme.bgBottom.copy(alpha = 0.88f), theme.bgBottom.copy(alpha = 0.98f))))
                 )
             }
 
