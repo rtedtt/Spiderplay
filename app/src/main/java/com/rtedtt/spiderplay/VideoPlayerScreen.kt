@@ -634,7 +634,7 @@ private class VTile(
 )
 
 /** قائمة زجاجية شفافة (⋮) تضم كل أدوات الفيديو الثانوية. */
-@OptIn(ExperimentalMaterial3Api::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VideoToolsSheet(tiles: List<VTile>, onDismiss: () -> Unit) {
     val primary = LocalSpider.current.primary
