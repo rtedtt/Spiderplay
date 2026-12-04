@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@file:kotlin.OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package com.rtedtt.spiderplay
 

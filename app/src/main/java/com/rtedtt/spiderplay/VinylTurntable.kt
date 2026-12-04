@@ -26,6 +26,10 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -34,12 +38,12 @@ import kotlin.math.sin
 
 // هندسة المجسّم (كل القيم نسبة من ضلع المربع الكلي):
 //   مركز الأسطوانة (0.38, 0.56) • نصف القطر 0.37
-//   محور الذراع (0.92, 0.06) • طول الذراع 0.45 • زاوية الأساس 15°
+//   محور الذراع (0.87, 0.07) • طول الذراع 0.43 • زاوية الأساس 12° (لا يتجاوز الحافة اليمنى أبداً)
 //   الزاوية المضافة: +16° (تشغيل → الإبرة على الأخدود الخارجي) / -24° (إيقاف → الذراع على الحامل)
-private const val ARM_BASE_DEG = 15f
+private const val ARM_BASE_DEG = 12f
 private const val ARM_PLAY_DEG = 16f
 private const val ARM_REST_DEG = -24f
-private const val ARM_LENGTH = 0.45f
+private const val ARM_LENGTH = 0.43f
 
 /**
  * أسطوانة فينيل دوّارة (غلاف في المنتصف + أخاديد + لمعان + سحب للتقديم)
@@ -62,14 +66,31 @@ fun VinylTurntableWithTonearm(
     var lastTouch by remember { mutableFloatStateOf(0f) }
     val seekBy by rememberUpdatedState(onSeekBy)
 
-    // دوران متصل (لا يرجع للصفر عند الإيقاف)
-    LaunchedEffect(isPlaying, scratching, saver) {
-        if (isPlaying && !scratching && !saver) {
+    // إيقاف الحركة فوراً عند خروج التطبيق من الواجهة/إطفاء الشاشة لتوفير البطارية
+    val owner = LocalContext.current as? LifecycleOwner
+    var screenOn by remember { mutableStateOf(true) }
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_PAUSE) screenOn = false
+            if (e == Lifecycle.Event.ON_RESUME) screenOn = true
+        }
+        owner?.lifecycle?.addObserver(obs)
+        onDispose { owner?.lifecycle?.removeObserver(obs) }
+    }
+
+    // دوران متصل بمعدل ~30 إطاراً/ث (لا يرجع للصفر عند الإيقاف)
+    LaunchedEffect(isPlaying, scratching, saver, screenOn) {
+        if (isPlaying && !scratching && !saver && screenOn) {
             var last = 0L
+            var acc = 0L
             while (true) {
                 withFrameNanos { now ->
-                    if (last != 0L) angle = (angle + (now - last) / 1_000_000_000f * 70f) % 360f
+                    if (last != 0L) acc += now - last
                     last = now
+                    if (acc >= 33_000_000L) {
+                        angle = (angle + acc / 1_000_000_000f * 70f) % 360f
+                        acc = 0L
+                    }
                 }
             }
         }
@@ -166,19 +187,27 @@ fun VinylTurntableWithTonearm(
 
 private fun DrawScope.drawTonearm(theta: Float, isPlaying: Boolean, accent: Color, glow: Boolean) {
     val s = size.minDimension
-    val pivot = Offset(s * 0.92f, s * 0.06f)
+    val pivot = Offset(s * 0.87f, s * 0.07f)
 
-    // حامل الراحة (حيث ترتاح الإبرة عند الإيقاف)
+    // مسند الراحة: حامل صغير موصول بقاعدة المحور بذراع ارتكاز معدنية (جزء حقيقي من الجهاز)
     val rr = Math.toRadians((ARM_BASE_DEG + ARM_REST_DEG).toDouble())
     val restTip = Offset(pivot.x - (s * ARM_LENGTH * sin(rr)).toFloat(), pivot.y + (s * ARM_LENGTH * cos(rr)).toFloat())
-    drawRoundRect(
-        Color(0xFF2A2D36), Offset(restTip.x - 0.022f * s, restTip.y - 0.008f * s),
-        Size(0.046f * s, 0.062f * s), CornerRadius(0.012f * s)
+    val strut = Path().apply {
+        moveTo(pivot.x + 0.03f * s, pivot.y + 0.045f * s)
+        quadraticBezierTo(restTip.x + 0.03f * s, pivot.y + 0.10f * s, restTip.x + 0.012f * s, restTip.y + 0.03f * s)
+    }
+    drawPath(strut, Color.Black.copy(alpha = 0.35f), style = Stroke(0.012f * s, cap = StrokeCap.Round))
+    drawPath(
+        strut,
+        Brush.verticalGradient(listOf(Color(0xFFB4BAC6), Color(0xFF5E6573)), startY = pivot.y, endY = restTip.y),
+        style = Stroke(0.009f * s, cap = StrokeCap.Round)
     )
-    drawRoundRect(
-        Color(0xFF8A90A0), Offset(restTip.x - 0.022f * s, restTip.y - 0.008f * s),
-        Size(0.046f * s, 0.062f * s), CornerRadius(0.012f * s), style = Stroke(0.004f * s)
-    )
+    // رأس الحامل (شكل حرف U صغير تستقر فيه الإبرة)
+    val cw = 0.026f * s
+    val ch = 0.036f * s
+    drawRoundRect(Color(0xFF2A2D36), Offset(restTip.x - cw / 2f, restTip.y + 0.004f * s), Size(cw, ch), CornerRadius(0.007f * s))
+    drawRoundRect(Color(0xFF9097A6), Offset(restTip.x - cw / 2f, restTip.y + 0.004f * s), Size(cw, ch), CornerRadius(0.007f * s), style = Stroke(0.003f * s))
+    drawRect(Color(0xFF111318), Offset(restTip.x - 0.004f * s, restTip.y + 0.004f * s), Size(0.008f * s, 0.016f * s))
 
     // قاعدة المحور
     drawCircle(

@@ -10,6 +10,12 @@ import android.widget.RemoteViews
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
@@ -39,10 +45,49 @@ object PlayerHolder {
         )
     }
 
+    // معالج قنوات (توازن/مونو/خفض Pre-Amp). يبقى غير فعّال عند القيم الافتراضية فلا يمس مسار A2DP.
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private val mixer = ChannelMixingAudioProcessor().also { m ->
+        for (n in 1..8) m.putChannelMixingMatrix(identityMatrix(n))
+    }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun identityMatrix(n: Int): ChannelMixingMatrix {
+        val c = FloatArray(n * n)
+        for (i in 0 until n) c[i * n + i] = 1f
+        return ChannelMixingMatrix(n, n, c)
+    }
+
+    /** يطبّق التوازن/المونو/الخفض على الصوت الستيريو (القنوات الأخرى تمر كما هي). */
+    @androidx.annotation.OptIn(UnstableApi::class)
+    fun applyChannelMix(balance: Float, mono: Boolean, preDb: Float) {
+        val cut = if (preDb < 0f) Math.pow(10.0, preDb / 20.0).toFloat() else 1f
+        val gl = (if (balance > 0f) 1f - balance else 1f) * cut
+        val gr = (if (balance < 0f) 1f + balance else 1f) * cut
+        val stereo = if (mono) {
+            floatArrayOf(0.5f * gl, 0.5f * gr, 0.5f * gl, 0.5f * gr)
+        } else {
+            floatArrayOf(gl, 0f, 0f, gr)
+        }
+        mixer.putChannelMixingMatrix(ChannelMixingMatrix(2, 2, stereo))
+    }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
     fun get(context: Context): ExoPlayer {
         val app = context.applicationContext
+        val renderers = object : DefaultRenderersFactory(app) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink = DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(mixer))
+                .build()
+        }
         return player ?: synchronized(this) {
-            player ?: ExoPlayer.Builder(app)
+            player ?: ExoPlayer.Builder(app, renderers)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA)

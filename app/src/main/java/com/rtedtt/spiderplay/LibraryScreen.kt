@@ -77,6 +77,7 @@ fun LibraryScreen(
     onOpenCurrent: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
+    onPrevious: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onSelAddPlaylist: () -> Unit,
     onSelFavorite: () -> Unit,
@@ -325,7 +326,7 @@ fun LibraryScreen(
                     if (current != null && theme != SpiderLayoutTheme.CLASSIC_VINYL) {
                         AudioMiniPlayer(
                             item = current, isPlaying = isPlaying, progress = progress, onTogglePlay = onTogglePlay,
-                            onNext = onNext, onOpenFull = onOpenCurrent,
+                            onNext = onNext, onPrevious = onPrevious, onOpenFull = onOpenCurrent,
                             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
                         )
                     }

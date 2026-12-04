@@ -133,7 +133,8 @@ fun SpiderPlayApp(
     val saverActive = saverManual || (battery.level < 20 && !battery.charging)
     val theme = remember(themeName) { runCatching { SpiderLayoutTheme.valueOf(themeName) }.getOrDefault(SpiderLayoutTheme.VISION_GLASS) }
     val accent = remember(accentName) { runCatching { AccentOption.valueOf(accentName) }.getOrDefault(AccentOption.SPIDER_CRIMSON) }
-    val spiderSettings = SpiderSettings(theme, accent, saverActive, hapticsOn)
+    var accentAll by remember { mutableStateOf(prefs.getInt("accent_all", 0) == 1) }
+    val spiderSettings = SpiderSettings(theme, accent, saverActive, hapticsOn, accentAll)
 
     // ───────── الصلاحيات ─────────
     val requiredPermissions = remember {
@@ -247,6 +248,22 @@ fun SpiderPlayApp(
     var loudnessGain by remember { mutableFloatStateOf(0f) }
     var bassLevel by remember { mutableFloatStateOf(0f) }
     var virtLevel by remember { mutableFloatStateOf(0f) }
+    var balanceLevel by remember { mutableFloatStateOf(0f) }
+    var monoOn by remember { mutableStateOf(false) }
+    var preAmp by remember { mutableFloatStateOf(0f) }
+    var nightOn by remember { mutableStateOf(false) }
+    var routeKey by remember { mutableStateOf("speaker") }
+    val audioMgr = remember { context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager }
+
+    fun pullFx() {
+        eqBands = fx.bands; loudnessGain = fx.loudness; bassLevel = fx.bassStrength; virtLevel = fx.virtStrength
+        balanceLevel = fx.balance; monoOn = fx.mono; preAmp = fx.preAmpDb; nightOn = fx.nightMode
+    }
+    /** يطبّق التغيير ويحفظه تلقائياً لمسار الخرج الحالي (بلوتوث/سلكي/مكبر). */
+    fun commitFx() {
+        fx.bindSession(exoPlayer.audioSessionId)
+        prefs.setString("fx_route_$routeKey", fx.serialize())
+    }
     var sleepRemainingMin by remember { mutableStateOf<Int?>(null) }
     var ctrlHideSec by remember { mutableIntStateOf(prefs.getInt("ctrl_hide_sec", 4)) }
 
@@ -261,14 +278,22 @@ fun SpiderPlayApp(
     DisposableEffect(Unit) {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
         val cb = object : android.media.AudioDeviceCallback() {
-            override fun onAudioDevicesAdded(addedDevices: Array<out android.media.AudioDeviceInfo>?) {
-                exoPlayer.volume = if (crossfadeSec == 0) 1f else exoPlayer.volume
+            private fun reroute() {
+                val key = currentRouteKey(am)
+                if (key != routeKey) {
+                    routeKey = key
+                    fx.load(prefs.getString("fx_route_$key", null))
+                    pullFx()
+                }
+                if (crossfadeSec == 0) exoPlayer.volume = 1f
                 fx.bindSession(exoPlayer.audioSessionId)
             }
-            override fun onAudioDevicesRemoved(removedDevices: Array<out android.media.AudioDeviceInfo>?) {
-                fx.bindSession(exoPlayer.audioSessionId)
-            }
+            override fun onAudioDevicesAdded(addedDevices: Array<out android.media.AudioDeviceInfo>?) = reroute()
+            override fun onAudioDevicesRemoved(removedDevices: Array<out android.media.AudioDeviceInfo>?) = reroute()
         }
+        routeKey = currentRouteKey(am)
+        fx.load(prefs.getString("fx_route_$routeKey", null))
+        pullFx()
         am.registerAudioDeviceCallback(cb, null)
         onDispose { am.unregisterAudioDeviceCallback(cb) }
     }
@@ -401,6 +426,7 @@ fun SpiderPlayApp(
     }
     fun playAdjacent(step: Int) {
         if (exoPlayer.mediaItemCount == 0) return
+        exoPlayer.volume = 1f
         if (step > 0) {
             if (exoPlayer.hasNextMediaItem()) exoPlayer.seekToNextMediaItem() else exoPlayer.seekTo(0, 0L)
         } else {
@@ -671,7 +697,7 @@ fun SpiderPlayApp(
                     onToggleFav = { m -> favorites = prefs.toggleFavorite(m.uniqueKey) },
                     onMore = { menuItem = it },
                     onOpenCurrent = { if (cur != null) { if (cur.isVideo && !showFullAudio) showVideoOverlay = true else showFullAudio = true } },
-                    onTogglePlay = { togglePlay() }, onNext = { playAdjacent(1) },
+                    onTogglePlay = { togglePlay() }, onNext = { playAdjacent(1) }, onPrevious = { playAdjacent(-1) },
                     onOpenSettings = { showSettings = true },
                     onSelAddPlaylist = { pickerFor = selectedKeys.mapNotNull { byKey[it] } },
                     onSelFavorite = { favorites = prefs.setFavorites(selectedKeys, true); toast("أُضيف للمفضلة"); clearSelection() },
@@ -745,7 +771,11 @@ fun SpiderPlayApp(
                             val m = MetaOverride(title, artist, coverPath)
                             prefs.setMetaOverride(t.uniqueKey, m)
                             metaOverrides = prefs.getMetaOverrides()
-                            if (currentItem?.uniqueKey == t.uniqueKey) currentItem = currentItem?.copy(title = title, subtitle = artist, customCoverPath = coverPath)
+                            if (currentItem?.uniqueKey == t.uniqueKey) {
+                                currentItem = currentItem?.copy(title = title, subtitle = artist, customCoverPath = coverPath)
+                                PlayerHolder.currentTitle = title; PlayerHolder.currentSubtitle = artist
+                            }
+                            SpiderWidget.refresh(context)
                             tagItem = null
                         }
                     },
@@ -764,7 +794,7 @@ fun SpiderPlayApp(
                     bandLevels = eqBands,
                     onBandChange = { idx, value ->
                         eqBands = eqBands.toMutableList().also { if (idx in it.indices) it[idx] = value }
-                        fx.bands = eqBands; fx.bindSession(exoPlayer.audioSessionId)
+                        fx.bands = eqBands; commitFx()
                     },
                     onPresetSelect = { preset ->
                         val vals = when (preset) {
@@ -772,18 +802,19 @@ fun SpiderPlayApp(
                             "بوب" -> listOf(0.45f, 0.65f, 0.75f, 0.68f, 0.55f)
                             "هيب هوب" -> listOf(0.88f, 0.72f, 0.48f, 0.60f, 0.75f)
                             "صافي" -> listOf(0.40f, 0.50f, 0.72f, 0.82f, 0.80f)
+                            "نقاء الصوت / حوار" -> listOf(0.30f, 0.42f, 0.74f, 0.84f, 0.58f)
                             else -> prefs.getString("eq_preset_$preset", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }?.takeIf { it.size == 5 }
                                 ?: listOf(0.5f, 0.5f, 0.5f, 0.5f, 0.5f)
                         }
                         eqBands = vals
-                        fx.bands = vals; fx.bindSession(exoPlayer.audioSessionId)
+                        fx.bands = vals; commitFx()
                     },
                     loudnessGain = loudnessGain,
-                    onLoudnessChange = { g -> loudnessGain = g; fx.loudness = g; fx.bindSession(exoPlayer.audioSessionId) },
+                    onLoudnessChange = { g -> loudnessGain = g; fx.loudness = g; commitFx() },
                     bassLevel = bassLevel,
-                    onBassChange = { g -> bassLevel = g; fx.bassStrength = g; fx.bindSession(exoPlayer.audioSessionId) },
+                    onBassChange = { g -> bassLevel = g; fx.bassStrength = g; commitFx() },
                     virtLevel = virtLevel,
-                    onVirtChange = { g -> virtLevel = g; fx.virtStrength = g; fx.bindSession(exoPlayer.audioSessionId) },
+                    onVirtChange = { g -> virtLevel = g; fx.virtStrength = g; commitFx() },
                     customPresets = remember(showEq) { (prefs.getString("eq_custom_names", "") ?: "").split("|").filter { it.isNotBlank() } },
                     onSavePreset = { name ->
                         val names = ((prefs.getString("eq_custom_names", "") ?: "").split("|").filter { it.isNotBlank() } + name).distinct()
@@ -794,9 +825,25 @@ fun SpiderPlayApp(
                         val names = (prefs.getString("eq_custom_names", "") ?: "").split("|").filter { it.isNotBlank() && it != name }
                         prefs.setString("eq_custom_names", names.joinToString("|"))
                     },
+                    balance = balanceLevel,
+                    onBalanceChange = { v -> balanceLevel = v; fx.balance = v; commitFx() },
+                    mono = monoOn,
+                    onMonoChange = { v -> monoOn = v; fx.mono = v; commitFx() },
+                    preAmpDb = preAmp,
+                    onPreAmpChange = { v -> preAmp = v; fx.preAmpDb = v; commitFx() },
+                    nightMode = nightOn,
+                    onNightModeChange = { v -> nightOn = v; fx.nightMode = v; commitFx() },
+                    onTestTone = { playChannelTest() },
+                    boostDb = fx.estimatedBoostDb(),
+                    routeLabel = when {
+                        routeKey.startsWith("bt_") -> "بلوتوث ${routeKey.removePrefix("bt_").replace('_', ' ')}"
+                        routeKey == "wired" -> "سماعة سلكية"
+                        else -> "مكبر الهاتف"
+                    },
                     onResetOutput = {
                         fx.resetAll()
-                        eqBands = List(5) { 0.5f }; loudnessGain = 0f; bassLevel = 0f; virtLevel = 0f
+                        pullFx()
+                        prefs.setString("fx_route_$routeKey", fx.serialize())
                         exoPlayer.volume = 1f
                         toast("تمت إعادة ضبط مخرج الصوت للوضع النقي")
                     },
@@ -856,7 +903,11 @@ fun SpiderPlayApp(
                     ui = SettingsUi(
                         theme, accent, saverManual, saverActive, hapticsOn, shakeOn, skipSilence, crossfadeSec, listenMs,
                         playCounts.values.sum(), hiddenFolders.toList(), allFilesAccessGranted(), battery.level,
-                        controlsHideSec = ctrlHideSec
+                        controlsHideSec = ctrlHideSec,
+                        topItems = playCounts.entries.sortedByDescending { it.value }.take(5).mapNotNull { e ->
+                            allMedia.firstOrNull { it.uniqueKey == e.key }?.let { "${it.title} — ${e.value}×" }
+                        },
+                        accentAll = accentAll
                     ),
                     cb = SettingsCallbacks(
                         onTheme = { themeName = it.name; prefs.setThemeName(it.name) },
@@ -884,7 +935,8 @@ fun SpiderPlayApp(
                         },
                         onGrantAllFiles = { allFilesLauncher.launch(allFilesAccessIntent(context)) },
                         onDriveMode = { showDrive = true },
-                        onControlsHide = { v -> ctrlHideSec = v; prefs.setInt("ctrl_hide_sec", v) }
+                        onControlsHide = { v -> ctrlHideSec = v; prefs.setInt("ctrl_hide_sec", v) },
+                        onAccentAll = { v -> accentAll = v; prefs.setInt("accent_all", if (v) 1 else 0) }
                     ),
                     onDismiss = { showSettings = false }
                 )

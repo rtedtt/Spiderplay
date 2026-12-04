@@ -212,10 +212,11 @@ data class SpiderSettings(
     val theme: SpiderLayoutTheme = SpiderLayoutTheme.VISION_GLASS,
     val accent: AccentOption = AccentOption.SPIDER_CRIMSON,
     val saver: Boolean = false,          // الحالة الفعلية (يدوي أو بطارية < 20%)
-    val haptics: Boolean = true
+    val haptics: Boolean = true,
+    val accentOverride: Boolean = false   // true = لون التمييز يصبغ كل الثيمات الـ 13
 ) {
-    val primary: Color get() = theme.fixedPrimary ?: accent.primary
-    val secondary: Color get() = theme.fixedSecondary ?: accent.secondary
+    val primary: Color get() = if (accentOverride) accent.primary else (theme.fixedPrimary ?: accent.primary)
+    val secondary: Color get() = if (accentOverride) accent.secondary else (theme.fixedSecondary ?: accent.secondary)
 }
 
 val LocalSpider = staticCompositionLocalOf { SpiderSettings() }

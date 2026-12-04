@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@file:kotlin.OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package com.rtedtt.spiderplay
 
@@ -32,6 +32,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -121,6 +123,7 @@ private fun AudioControls(
 ) {
     val accent = LocalSpider.current.primary
     val idle = Color.White.copy(alpha = 0.72f)
+    val softScope = rememberCoroutineScope()
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         SmallIconBtn(Icons.Rounded.Shuffle, "عشوائي", if (shuffle) accent else idle, iconSize = 22.dp) {
             exoPlayer.shuffleModeEnabled = !exoPlayer.shuffleModeEnabled
@@ -130,7 +133,7 @@ private fun AudioControls(
             exoPlayer.seekTo((exoPlayer.currentPosition - skipMs).coerceAtLeast(0))
         }
         SmallIconBtn(Icons.Rounded.SkipPrevious, "السابق", Color.White, size = 46.dp, iconSize = 34.dp, onClick = onPrevious)
-        ThemedPlayButton(isPlaying = isPlaying, onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }, size = playSize)
+        ThemedPlayButton(isPlaying = isPlaying, onClick = { softToggle(exoPlayer, softScope) }, size = playSize)
         SmallIconBtn(Icons.Rounded.SkipNext, "التالي", Color.White, size = 46.dp, iconSize = 34.dp, onClick = onNext)
         if (!compact) SmallIconBtn(Icons.Rounded.Forward10, "+${skipMs / 1000}", idle, iconSize = 26.dp) {
             exoPlayer.seekTo((exoPlayer.currentPosition + skipMs).coerceAtMost(exoPlayer.duration.coerceAtLeast(0L)))
@@ -179,14 +182,24 @@ fun AudioMiniPlayer(
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     onOpenFull: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPrevious: () -> Unit = {}
 ) {
     val spider = LocalSpider.current
     val t = spider.theme
+    val tick = rememberHaptic()
     val noir = t == SpiderLayoutTheme.NOIR_VINYL
     val roundArt = noir || t == SpiderLayoutTheme.NEUMORPH_MINIMAL || t == SpiderLayoutTheme.OCEAN_ABYSS
     val h = t.miniHeight.dp
-    GlassCard(modifier.fillMaxWidth().height(h), cornerRadius = if (t.shape == ShapeKind.ROUND) 22.dp else 14.dp, fillAlpha = 0.25f, solidBackdrop = true, onClick = onOpenFull) {
+    GlassCard(
+        modifier.fillMaxWidth().height(h).pointerInput(Unit) {
+            var dx = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { dx = 0f },
+                onDragEnd = { if (dx < -110f) { tick(); onNext() } else if (dx > 110f) { tick(); onPrevious() } }
+            ) { change, d -> change.consume(); dx += d }
+        },
+        cornerRadius = if (t.shape == ShapeKind.ROUND) 22.dp else 14.dp, fillAlpha = 0.25f, solidBackdrop = true, onClick = onOpenFull) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.weight(1f).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 MediaThumbnailBox(item, Modifier.size(h - 20.dp), if (roundArt) 300 else 10)
@@ -304,6 +317,7 @@ fun FullScreenAudioPlayer(
     val seedVal = remember(item.uniqueKey) { abs(item.title.hashCode() % 97) }
     val rimColor = if (theme == SpiderLayoutTheme.CLASSIC_VINYL) Color(0xFFD4B06A) else accent
     val labelTint: Color? = if (theme == SpiderLayoutTheme.NOIR_VINYL) Color(0xFFE63946) else null
+    val swipeTick = rememberHaptic()
     val seekBy: (Long) -> Unit = { d -> exoPlayer.seekTo((exoPlayer.currentPosition + d).coerceIn(0L, safeDuration)) }
 
     @Composable
@@ -324,6 +338,7 @@ fun FullScreenAudioPlayer(
     ThemedBackground(palette.primaryGlow, palette.secondaryGlow) {
         if (isLandscape) {
             // ── الوضع الأفقي: أدوات مدمجة يسار + أسطوانة وذراع يمين بلا فراغات ──
+            val tightLand = LocalConfiguration.current.screenWidthDp < 680
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(
                     Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp),
@@ -334,7 +349,7 @@ fun FullScreenAudioPlayer(
                             SmallIconBtn(Icons.Rounded.KeyboardArrowDown, "تصغير", Color.White, iconSize = 30.dp, onClick = onClose)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 SmallIconBtn(if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "مفضلة", if (isFavorite) accent else Color.White, onClick = onToggleFavorite)
-                                SmallIconBtn(Icons.Rounded.QueueMusic, "القائمة", Color.White, onClick = onOpenQueue)
+                                if (!tightLand) SmallIconBtn(Icons.Rounded.QueueMusic, "القائمة", Color.White, onClick = onOpenQueue)
                                 SmallIconBtn(Icons.Rounded.GraphicEq, "معادل", SpiderCyan, onClick = onOpenEqualizer)
                                 MoreMenu()
                             }
@@ -353,7 +368,7 @@ fun FullScreenAudioPlayer(
                                 Text(formatDuration(duration), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
                             }
                         }
-                        AudioControls(exoPlayer, shuffle, repeat, isPlaying, onPrevious, onNext, playSize = 54.dp, compact = true)
+                        AudioControls(exoPlayer, shuffle, repeat, isPlaying, onPrevious, onNext, playSize = if (tightLand) 48.dp else 54.dp, compact = true)
                     }
                     Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                         VinylTurntableWithTonearm(
@@ -416,7 +431,24 @@ fun FullScreenAudioPlayer(
                             )
                         }
                     }
-                } else {
+                } else Box(
+                    Modifier.fillMaxWidth().pointerInput(theme.player) {
+                        var dy = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { dy = 0f },
+                            onDragEnd = { if (dy > 150f) onClose() }
+                        ) { _, d -> dy += d }
+                    }.pointerInput(theme.player) {
+                        if (theme.player != PlayerKind.VINYL) {
+                            var dx = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { dx = 0f },
+                                onDragEnd = { if (dx < -120f) { swipeTick(); onNext() } else if (dx > 120f) { swipeTick(); onPrevious() } }
+                            ) { change, d -> change.consume(); dx += d }
+                        }
+                    },
+                    contentAlignment = Alignment.Center
+                ) {
                     when (theme.player) {
                         PlayerKind.VINYL -> VinylTurntableWithTonearm(
                             item = item, isPlaying = isPlaying, progress = frac, onSeekBy = seekBy,

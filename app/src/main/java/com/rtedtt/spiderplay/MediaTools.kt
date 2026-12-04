@@ -116,15 +116,28 @@ fun readSiblingText(item: MediaItemModel, exts: List<String>): String? {
     for (e in exts) {
         for (variant in listOf(e, e.uppercase())) {
             val f = File("$base.$variant")
-            val t = runCatching { if (f.isFile && f.canRead()) f.readText() else null }.getOrNull()
+            val t = runCatching { if (f.isFile && f.canRead()) decodeTextSmart(f.readBytes()) else null }.getOrNull()
             if (!t.isNullOrBlank()) return t
         }
     }
     return null
 }
 
+/** فكّ ترميز ذكي: UTF-8 الصارم أولاً، وإن فشل (ترجمات عربية قديمة) نستخدم windows-1256. */
+fun decodeTextSmart(bytes: ByteArray): String {
+    val clean = if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) bytes.copyOfRange(3, bytes.size) else bytes
+    return try {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+            .decode(java.nio.ByteBuffer.wrap(clean)).toString()
+    } catch (e: java.nio.charset.CharacterCodingException) {
+        String(clean, java.nio.charset.Charset.forName("windows-1256"))
+    }
+}
+
 suspend fun readUriText(ctx: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
-    runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()
+    runCatching { ctx.contentResolver.openInputStream(uri)?.use { decodeTextSmart(it.readBytes()) } }.getOrNull()
 }
 
 suspend fun copyCoverImage(ctx: Context, src: Uri, key: String): String? = withContext(Dispatchers.IO) {

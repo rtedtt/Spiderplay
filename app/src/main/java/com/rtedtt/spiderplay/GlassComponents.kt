@@ -311,6 +311,17 @@ fun EqualizerBottomSheet(
     onSavePreset: (String) -> Unit = {},
     onDeletePreset: (String) -> Unit = {},
     onResetOutput: () -> Unit = {},
+    balance: Float = 0f,
+    onBalanceChange: (Float) -> Unit = {},
+    mono: Boolean = false,
+    onMonoChange: (Boolean) -> Unit = {},
+    preAmpDb: Float = 0f,
+    onPreAmpChange: (Float) -> Unit = {},
+    nightMode: Boolean = false,
+    onNightModeChange: (Boolean) -> Unit = {},
+    onTestTone: () -> Unit = {},
+    boostDb: Float = 0f,
+    routeLabel: String = "",
     onDismiss: () -> Unit
 ) {
     var newName by remember { mutableStateOf("") }
@@ -326,7 +337,7 @@ fun EqualizerBottomSheet(
             }
             Text("المؤثرات تعمل فقط عند تحريك الأشرطة — وهي مطفأة افتراضياً لضمان صوت نقي على البلوتوث.", fontSize = 11.sp, color = Color.White.copy(alpha = 0.6f))
             Row(Modifier.fillMaxWidth().horizontalScrollSafe(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("عادي", "بيز قوي", "بوب", "هيب هوب", "صافي").forEach { p ->
+                listOf("عادي", "بيز قوي", "بوب", "هيب هوب", "صافي", "نقاء الصوت / حوار").forEach { p ->
                     GlassCategoryPill(p, false) { onPresetSelect(p) }
                 }
                 customs.forEach { p ->
@@ -346,6 +357,53 @@ fun EqualizerBottomSheet(
                 Row(Modifier.fillMaxWidth().horizontalScrollSafe(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     customs.forEach { p -> GlassCategoryPill("🗑 حذف $p", false) { onDeletePreset(p); customs = customs - p } }
                 }
+            }
+            if (routeLabel.isNotEmpty()) {
+                Text("🎧 الإعدادات تُحفظ تلقائياً لهذا المخرج: $routeLabel", fontSize = 11.sp, color = SpiderCyan)
+            }
+            // مؤشر الهامش (Headroom): أخضر آمن • كهرماني تحذير • أحمر خطر تشويه
+            val hr = when { boostDb < 4f -> Color(0xFF22C55E); boostDb < 9f -> Color(0xFFF59E0B); else -> Color(0xFFEF4444) }
+            val hrText = when { boostDb < 4f -> "هامش آمن"; boostDb < 9f -> "هامش متوسط"; else -> "خطر تشويه — خفّض الرفع" }
+            Column {
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                    Text("مؤشر الهامش (تقدير)", fontSize = 13.sp, color = hr)
+                    Text(hrText, fontSize = 12.sp, color = hr, fontWeight = FontWeight.Bold)
+                }
+                Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.1f))) {
+                    Box(Modifier.fillMaxWidth((boostDb / 14f).coerceIn(0.04f, 1f)).fillMaxHeight().background(hr))
+                }
+            }
+            Column {
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                    Text("توازن الشمال / اليمين", fontSize = 13.sp, color = SpiderCyan)
+                    Text(if (kotlin.math.abs(balance) < 0.02f) "المنتصف" else if (balance < 0) "شمال ${(-balance * 100).toInt()}%" else "يمين ${(balance * 100).toInt()}%", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+                Slider(value = balance, onValueChange = onBalanceChange, valueRange = -1f..1f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = SpiderCyan))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassCategoryPill("توسيط", false) { onBalanceChange(0f) }
+                    GlassCategoryPill("🔊 اختبار يمين / شمال", false, onTestTone)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("صوت أحادي (Mono)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("دمج القناتين — مفيد لسماعة واحدة", fontSize = 11.sp, color = Color.White.copy(alpha = 0.6f))
+                }
+                Switch(checked = mono, onCheckedChange = onMonoChange)
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("الوضع الليلي (موازنة الصوت)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("يلطّف الأصوات العالية المفاجئة. مطفأ = صوت نقي للبلوتوث", fontSize = 11.sp, color = Color.White.copy(alpha = 0.6f))
+                }
+                Switch(checked = nightMode, onCheckedChange = onNightModeChange)
+            }
+            Column {
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                    Text("Pre-Amp (قبل المعادل)", fontSize = 13.sp, color = SpiderCyan)
+                    Text(String.format(java.util.Locale.US, "%+.1f dB", preAmpDb), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+                Slider(value = preAmpDb, onValueChange = { onPreAmpChange((kotlin.math.round(it * 2f) / 2f)) }, valueRange = -6f..6f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = SpiderCyan))
             }
             Column {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -578,7 +636,9 @@ data class SettingsUi(
     val hiddenFolders: List<String>,
     val allFilesGranted: Boolean,
     val batteryLevel: Int,
-    val controlsHideSec: Int = 4
+    val controlsHideSec: Int = 4,
+    val topItems: List<String> = emptyList(),
+    val accentAll: Boolean = false
 )
 
 class SettingsCallbacks(
@@ -596,7 +656,8 @@ class SettingsCallbacks(
     val onCleaner: () -> Unit,
     val onGrantAllFiles: () -> Unit,
     val onDriveMode: () -> Unit,
-    val onControlsHide: (Int) -> Unit = {}
+    val onControlsHide: (Int) -> Unit = {},
+    val onAccentAll: (Boolean) -> Unit = {}
 )
 
 @Composable
@@ -677,8 +738,12 @@ fun SettingsSheet(ui: SettingsUi, cb: SettingsCallbacks, onDismiss: () -> Unit) 
 
             // استوديو الألوان
             Text("استوديو لون التمييز (Glass Accent)", color = ui.accent.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            if (ui.theme.fixedPrimary != null) {
-                Text("ℹ️ ثيم «${ui.theme.title}» له ألوانه الثابتة؛ لون التمييز يعمل مع الثيمات الأربعة الأولى.", color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("تطبيق لون التمييز على كل الثيمات", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("يصبغ الأزرار وشريط التقديم والتوهج حتى في الثيمات ذات الألوان الثابتة", color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
+                }
+                Switch(checked = ui.accentAll, onCheckedChange = cb.onAccentAll)
             }
             Row(Modifier.fillMaxWidth().horizontalScrollSafe(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 AccentOption.entries.forEach { a ->
@@ -739,6 +804,13 @@ fun SettingsSheet(ui: SettingsUi, cb: SettingsCallbacks, onDismiss: () -> Unit) 
                     Text("📊 إحصائيات الاستماع", color = Color.White, fontWeight = FontWeight.Bold)
                     Text("إجمالي وقت التشغيل: ${formatListenTime(ui.listenMs)}", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
                     Text("عدد مرات التشغيل: ${ui.totalPlays}", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+                    if (ui.topItems.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("🏆 الأكثر تشغيلاً", color = ui.accent.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        ui.topItems.forEachIndexed { i, line ->
+                            Text("${i + 1}. $line", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 1)
+                        }
+                    }
                 }
             }
 

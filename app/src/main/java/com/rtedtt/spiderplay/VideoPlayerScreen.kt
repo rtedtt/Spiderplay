@@ -1,3 +1,5 @@
+@file:kotlin.OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.rtedtt.spiderplay
 
 import android.app.Activity
@@ -300,7 +302,14 @@ fun FullScreenVideoPlayer(
             }
             .pointerInput(isLocked, videoScale) {
                 if (!isLocked && videoScale <= 1.02f) {
-                    detectDragGestures { change, dragAmount ->
+                    val edge = 24.dp.toPx()
+                    var edgeStart = false
+                    detectDragGestures(
+                        onDragStart = { o -> edgeStart = o.y < edge || o.y > size.height - edge },
+                        onDragEnd = { edgeStart = false },
+                        onDragCancel = { edgeStart = false }
+                    ) { change, dragAmount ->
+                        if (edgeStart) return@detectDragGestures   // اترك حواف النظام (Android 16) تعمل بحرية
                         change.consume()
                         val x = change.position.x
                         val deltaY = -dragAmount.y / size.height
@@ -442,7 +451,7 @@ fun FullScreenVideoPlayer(
                     IconButton(onClick = onClose, modifier = Modifier.size(42.dp)) {
                         Icon(backIcon, "رجوع", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
-                    Text(item.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, modifier = Modifier.weight(1f).basicMarquee())
+                    Text(item.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f).padding(horizontal = 4.dp).basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 800, velocity = 40.dp))
                     IconButton(onClick = onToggleFavorite, modifier = Modifier.size(42.dp)) {
                         Icon(if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "مفضلة", tint = if (isFavorite) spider.primary else Color.White, modifier = Modifier.size(22.dp))
                     }
@@ -592,6 +601,14 @@ fun FullScreenVideoPlayer(
                         else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                     }
                 },
+                VTile(Icons.Rounded.SkipPrevious, "إطار للخلف", "−1 إطار", false, false) {
+                    stepFrame(exoPlayer, -1)
+                    gestureBanner = "⏪ إطار للخلف"
+                },
+                VTile(Icons.Rounded.SkipNext, "إطار للأمام", "+1 إطار", false, false) {
+                    stepFrame(exoPlayer, 1)
+                    gestureBanner = "⏩ إطار للأمام"
+                },
                 VTile(Icons.Rounded.Repeat, "تكرار مقطع A-B", abLabel, loopPointA != null, false) {
                     when {
                         loopPointA == null -> { loopPointA = currentPos; gestureBanner = "🔁 تم تحديد نقطة البداية A" }
@@ -603,6 +620,16 @@ fun FullScreenVideoPlayer(
             onDismiss = { showTools = false }
         )
     }
+}
+
+/** خطوة إطار واحد (تُوقف التشغيل أولاً وتستخدم بحثاً دقيقاً). */
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun stepFrame(p: ExoPlayer, dir: Int) {
+    val fps = p.videoFormat?.frameRate?.takeIf { it > 1f } ?: 25f
+    val ms = (1000f / fps).toLong().coerceAtLeast(1L)
+    p.pause()
+    p.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
+    p.seekTo((p.currentPosition + dir * ms).coerceAtLeast(0L))
 }
 
 /** زر صغير في شريط التحكم السفلي: أيقونة + اسم مصغّر اختياري. */
