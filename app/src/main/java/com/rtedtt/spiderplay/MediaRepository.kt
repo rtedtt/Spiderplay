@@ -97,8 +97,37 @@ data class MediaItemModel(
     val width: Int = 0,
     val height: Int = 0
 ) {
-    /** فيديو طولي قصير (ريلز/شورتس). */
-    val isShort: Boolean get() = isVideo && width > 0 && height > width && durationMs in 1..300_000L
+        /** فيديو طولي قصير من الريلز والتيك توك والتنزيلات فقط (مع استبعاد فيديوهات الكاميرا). */
+    val isShort: Boolean
+        get() {
+            if (!isVideo || width <= 0 || height <= width || durationMs !in 1..300_000L) return false
+            val p = path.lowercase(Locale.US)
+            val f = folderName.lowercase(Locale.US)
+            val name = fileName.lowercase(Locale.US)
+
+            val isCameraOrScreen =
+                p.contains("/dcim/camera") ||
+                p.contains("/dcim/screenshots") ||
+                p.contains("/screenrecorder") ||
+                p.contains("/screen_recorder") ||
+                f == "camera" ||
+                f.contains("كاميرا") ||
+                f.contains("screen") ||
+                name.startsWith("vid_") ||
+                name.startsWith("pxl_") ||
+                name.startsWith("dsc_") ||
+                name.startsWith("mov_")
+            if (isCameraOrScreen) return false
+
+            val socialKeywords = listOf(
+                "tiktok", "instagram", "reels", "shorts", "facebook",
+                "snaptube", "vidmate", "snapchat", "kwai", "likee",
+                "youtube", "telegram", "whatsapp", "pinterest",
+                "download", "movies", "seal", "1dm", "adm", "ssstik", "fbdown"
+            )
+            return socialKeywords.any { kw -> f.contains(kw) || p.contains(kw) || name.contains(kw) }
+        }
+
     val uniqueKey: String get() = "${if (isVideo) "V" else "A"}_$id"
     val parentDir: String get() = path.substringBeforeLast('/', "")
     val fileName: String get() = path.substringAfterLast('/', title)
