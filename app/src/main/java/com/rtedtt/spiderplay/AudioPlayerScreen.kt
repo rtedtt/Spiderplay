@@ -588,7 +588,7 @@ fun FullScreenAudioPlayer(
                             }
                         )
                     )
-                                        if (!compact) {
+                    if (!compact) {
                         if (theme == SpiderLayoutTheme.CLASSIC_VINYL && this@BoxWithConstraints.maxHeight > 760.dp) {
                             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 VuMeter(isPlaying, Modifier.size(width = 130.dp, height = 52.dp), 1)
@@ -598,3 +598,9 @@ fun FullScreenAudioPlayer(
                             LiveVisualizer(isPlaying, Modifier.fillMaxWidth().padding(top = 2.dp).height(28.dp))
                         }
                     }
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
+        }
+    }
+}
