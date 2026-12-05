@@ -94,6 +94,7 @@ import kotlin.math.atan2
 import kotlin.math.max
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.font.FontFamily
 
 // ───────────────────────── مشغل الفيديو الكامل ─────────────────────────
 
@@ -114,6 +115,7 @@ fun FullScreenVideoPlayer(
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onShowInfo: () -> Unit,
+    onMinimize: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -146,6 +148,7 @@ fun FullScreenVideoPlayer(
     var showTracks by remember { mutableStateOf(false) }
     var showSubStyle by remember { mutableStateOf(false) }
     var showTools by remember { mutableStateOf(false) }
+    val tapSkipMs = remember { prefs.getInt("double_tap_sec", 10) * 1000L }
     var interactionTick by remember { mutableIntStateOf(0) }
     fun touch() { interactionTick++ }
     var bookmarks by remember(item.uniqueKey) { mutableStateOf(prefs.getBookmarks(item.uniqueKey)) }
@@ -263,11 +266,11 @@ fun FullScreenVideoPlayer(
                     onDoubleTap = { offset ->
                         if (!isLocked) {
                             if (offset.x < size.width / 2f) {
-                                exoPlayer.seekTo((exoPlayer.currentPosition - 10_000).coerceAtLeast(0))
-                                gestureBanner = "⏪ -10 ثواني"
+                                exoPlayer.seekTo((exoPlayer.currentPosition - tapSkipMs).coerceAtLeast(0))
+                                gestureBanner = "⏪ -${tapSkipMs / 1000} ثواني"
                             } else {
-                                exoPlayer.seekTo((exoPlayer.currentPosition + 10_000).coerceAtMost(duration.coerceAtLeast(0)))
-                                gestureBanner = "⏩ +10 ثواني"
+                                exoPlayer.seekTo((exoPlayer.currentPosition + tapSkipMs).coerceAtMost(duration.coerceAtLeast(0)))
+                                gestureBanner = "⏩ +${tapSkipMs / 1000} ثواني"
                             }
                         }
                     },
@@ -304,12 +307,20 @@ fun FullScreenVideoPlayer(
                 if (!isLocked && videoScale <= 1.02f) {
                     val edge = 24.dp.toPx()
                     var edgeStart = false
+                    var minimizeStart = false
+                    var minimizeAcc = 0f
                     detectDragGestures(
-                        onDragStart = { o -> edgeStart = o.y < edge || o.y > size.height - edge },
-                        onDragEnd = { edgeStart = false },
-                        onDragCancel = { edgeStart = false }
+                        onDragStart = { o ->
+                            edgeStart = o.y < edge || o.y > size.height - edge
+                            // السحب لأسفل من شريط الجزء العلوي = تصغير للمشغل المصغر
+                            minimizeStart = !edgeStart && o.y < size.height * 0.16f
+                            minimizeAcc = 0f
+                        },
+                        onDragEnd = { if (minimizeStart && minimizeAcc > 180f) onMinimize(); edgeStart = false; minimizeStart = false },
+                        onDragCancel = { edgeStart = false; minimizeStart = false }
                     ) { change, dragAmount ->
                         if (edgeStart) return@detectDragGestures   // اترك حواف النظام (Android 16) تعمل بحرية
+                        if (minimizeStart) { change.consume(); minimizeAcc += dragAmount.y; return@detectDragGestures }
                         change.consume()
                         val x = change.position.x
                         val deltaY = -dragAmount.y / size.height
@@ -444,14 +455,16 @@ fun FullScreenVideoPlayer(
 
             // ── شريط علوي نظيف: رجوع • العنوان • مفضلة • صورة داخل صورة • قائمة ⋮ ──
             GlassCard(
-                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth(),
-                cornerRadius = 20.dp, fillAlpha = 0.16f
+                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp).widthIn(max = 760.dp).fillMaxWidth(),
+                cornerRadius = 20.dp, fillAlpha = if (spider.theme == SpiderLayoutTheme.CINEMA_DARK) 0.05f else 0.16f
             ) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose, modifier = Modifier.size(42.dp)) {
                         Icon(backIcon, "رجوع", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
-                    Text(item.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f).padding(horizontal = 4.dp).basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 800, velocity = 40.dp))
+                    Text(item.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, softWrap = false,
+                        fontFamily = if (spider.theme == SpiderLayoutTheme.CYBER_DECK) FontFamily.Monospace else if (spider.theme.serif) FontFamily.Serif else FontFamily.Default,
+                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp).basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 800, velocity = 40.dp))
                     IconButton(onClick = onToggleFavorite, modifier = Modifier.size(42.dp)) {
                         Icon(if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "مفضلة", tint = if (isFavorite) spider.primary else Color.White, modifier = Modifier.size(22.dp))
                     }
@@ -468,7 +481,7 @@ fun FullScreenVideoPlayer(
             // ── شريط التحكم السفلي النحيف العائم (LTR ثابت) ──
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Column(
-                    Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth(),
+                    Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp).widthIn(max = 760.dp).fillMaxWidth(),
                     horizontalAlignment = Alignment.End
                 ) {
                     // أزرار تخطي المقدمة فوق الزاوية اليمنى
@@ -482,7 +495,7 @@ fun FullScreenVideoPlayer(
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    GlassCard(Modifier.fillMaxWidth(), cornerRadius = 24.dp, fillAlpha = 0.20f) {
+                    GlassCard(Modifier.fillMaxWidth(), cornerRadius = 24.dp, fillAlpha = if (spider.theme == SpiderLayoutTheme.CINEMA_DARK) 0.06f else 0.20f) {
                         Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text(formatDuration(if (dragging) (dragFraction * safeDuration).toLong() else currentPos), color = Color.White.copy(alpha = 0.88f), fontSize = 11.sp)
@@ -494,7 +507,7 @@ fun FullScreenVideoPlayer(
                                         dragging = false
                                     },
                                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                                    kind = SeekKind.LINE
+                                    kind = when (spider.theme.seek) { SeekKind.LASER, SeekKind.GOLD, SeekKind.SINE, SeekKind.NEUMORPH -> spider.theme.seek; else -> SeekKind.LINE }
                                 )
                                 Text(formatDuration(duration), color = Color.White.copy(alpha = 0.88f), fontSize = 11.sp)
                             }
@@ -511,13 +524,7 @@ fun FullScreenVideoPlayer(
                                     Text("السرعة", color = Color.White.copy(alpha = 0.85f), fontSize = 9.sp, maxLines = 1)
                                 }
                                 BarBtn(Icons.Rounded.SkipPrevious, null, Modifier.weight(1f), iconSize = 30.dp) { touch(); onPrevious() }
-                                Box(
-                                    Modifier.size(46.dp).clip(CircleShape).background(Color.White)
-                                        .clickable { touch(); if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "تشغيل/إيقاف", tint = Color(0xFF111318), modifier = Modifier.size(28.dp))
-                                }
+                                ThemedPlayButton(isPlaying = isPlaying, onClick = { touch(); if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }, size = 46.dp)
                                 BarBtn(Icons.Rounded.SkipNext, null, Modifier.weight(1f), iconSize = 30.dp) { touch(); onNext() }
                                 BarBtn(Icons.Rounded.MusicVideo, "وضع MV", Modifier.weight(1f)) { onSwitchToAudioOrMv(true) }
                                 BarBtn(Icons.Rounded.Headphones, "كموسيقى", Modifier.weight(1f)) { onSwitchToAudioOrMv(false) }

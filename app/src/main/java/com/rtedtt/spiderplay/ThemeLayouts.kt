@@ -46,6 +46,10 @@ fun ThemedBackground(
 ) {
     val s = LocalSpider.current
     val t = s.theme
+    if (s.amoled) {
+        Box(Modifier.fillMaxSize().background(Color(0xFF000000)), content = content)
+        return
+    }
     when (t) {
         SpiderLayoutTheme.VISION_GLASS -> GlassAmbientBackground(primary, secondary, content)
         SpiderLayoutTheme.CYBER_DECK -> Box(Modifier.fillMaxSize().background(Color(0xFF04060C))) {

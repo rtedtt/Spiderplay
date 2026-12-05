@@ -53,7 +53,7 @@ import kotlin.math.sin
 
 enum class ShapeKind { ROUND, CUT, TIGHT, CINEMA, FRAME, SOFT }
 enum class NavKind { CAPSULE, HUD, RACK, FLAT, NOIR_DOCK, CENTER_ACTION, GOLD_BAR, EMERALD_TABS, WAVE_PILL, NEUMORPH, UNDERLINE }
-enum class PlayerKind { COVER, VINYL, STACK, LAYERED, FRAMED, RING }
+enum class PlayerKind { COVER, VINYL, STACK, LAYERED, FRAMED, RING, HUD, WIDE, CIRCLE, SQUARE, BLUR }
 enum class SeekKind { LINE, LASER, WAVEFORM, TICKS, SINE, GOLD, NEUMORPH }
 enum class HomeKind { HERO_ROW, HUD, DECK, POSTERS, EDITORIAL, STACK_HERO, FRAMED, STATS, RING, RECENTS }
 
@@ -98,7 +98,7 @@ enum class SpiderLayoutTheme(
         bgTop = Color(0xFF04060C), bgMid = Color(0xFF04060C), bgBottom = Color(0xFF04060C),
         cardTop = Color(0xFF0A101C), cardBottom = Color(0xFF0A101C),
         borderA = Color(0x33FFFFFF), borderB = Color(0x14FFFFFF),
-        accentBorder = true, shape = ShapeKind.CUT, nav = NavKind.HUD, player = PlayerKind.COVER,
+        accentBorder = true, shape = ShapeKind.CUT, nav = NavKind.HUD, player = PlayerKind.HUD,
         seek = SeekKind.LASER, home = HomeKind.HUD, filledPill = true, miniHeight = 46
     ),
     CLASSIC_VINYL(
@@ -114,7 +114,7 @@ enum class SpiderLayoutTheme(
         bgTop = Color(0xFF000000), bgMid = Color(0xFF000000), bgBottom = Color(0xFF000000),
         cardTop = Color(0xFF0B0B0B), cardBottom = Color(0xFF0B0B0B),
         borderA = Color(0x1FFFFFFF), borderB = Color(0x1FFFFFFF),
-        shape = ShapeKind.CINEMA, nav = NavKind.FLAT, player = PlayerKind.COVER, seek = SeekKind.LINE,
+        shape = ShapeKind.CINEMA, nav = NavKind.FLAT, player = PlayerKind.WIDE, seek = SeekKind.LINE,
         home = HomeKind.POSTERS, miniHeight = 52
     ),
     NOIR_VINYL(
@@ -177,7 +177,7 @@ enum class SpiderLayoutTheme(
         cardTop = Color(0xFF5A57C9), cardBottom = Color(0xFF3B3896),
         borderA = Color(0x66FFFFFF), borderB = Color(0x1FFFFFFF),
         translucent = true, fixedPrimary = Color(0xFFB79BFF), fixedSecondary = Color(0xFFF0ABFC),
-        nav = NavKind.CAPSULE, player = PlayerKind.COVER, seek = SeekKind.LINE,
+        nav = NavKind.CAPSULE, player = PlayerKind.BLUR, seek = SeekKind.LINE,
         home = HomeKind.HERO_ROW, miniHeight = 56
     ),
     AMBER_STUDIO(
@@ -186,7 +186,7 @@ enum class SpiderLayoutTheme(
         cardTop = Color(0xFF22252E), cardBottom = Color(0xFF1B1E26),
         borderA = Color(0x14FFFFFF), borderB = Color(0x0AFFFFFF),
         fixedPrimary = Color(0xFFFF8A1F), fixedSecondary = Color(0xFFFFB74D),
-        shape = ShapeKind.CINEMA, nav = NavKind.UNDERLINE, player = PlayerKind.COVER, seek = SeekKind.LINE,
+        shape = ShapeKind.CINEMA, nav = NavKind.UNDERLINE, player = PlayerKind.SQUARE, seek = SeekKind.LINE,
         home = HomeKind.RECENTS, filledPill = true, miniHeight = 54
     ),
     NEON_MAGENTA(
@@ -195,7 +195,7 @@ enum class SpiderLayoutTheme(
         cardTop = Color(0xFF241446), cardBottom = Color(0xFF150C2B),
         borderA = Color(0x99FF2D95), borderB = Color(0x1FFF2D95),
         fixedPrimary = Color(0xFFFF2D95), fixedSecondary = Color(0xFF7C4DFF),
-        nav = NavKind.UNDERLINE, player = PlayerKind.COVER, seek = SeekKind.LASER,
+        nav = NavKind.UNDERLINE, player = PlayerKind.CIRCLE, seek = SeekKind.LASER,
         home = HomeKind.HERO_ROW, filledPill = true, miniHeight = 52
     )
 }
@@ -213,7 +213,8 @@ data class SpiderSettings(
     val accent: AccentOption = AccentOption.SPIDER_CRIMSON,
     val saver: Boolean = false,          // الحالة الفعلية (يدوي أو بطارية < 20%)
     val haptics: Boolean = true,
-    val accentOverride: Boolean = false   // true = لون التمييز يصبغ كل الثيمات الـ 13
+    val accentOverride: Boolean = false,  // true = لون التمييز يصبغ كل الثيمات الـ 13
+    val amoled: Boolean = false           // أسود نقي #000000 بلا توهج
 ) {
     val primary: Color get() = if (accentOverride) accent.primary else (theme.fixedPrimary ?: accent.primary)
     val secondary: Color get() = if (accentOverride) accent.secondary else (theme.fixedSecondary ?: accent.secondary)

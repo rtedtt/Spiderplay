@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -84,7 +86,12 @@ fun LibraryScreen(
     onSelVault: () -> Unit,
     onSelDelete: () -> Unit,
     onSelClear: () -> Unit,
-    pinExists: Boolean
+    pinExists: Boolean,
+    quickFilter: QuickFilter = QuickFilter.ALL,
+    onQuickFilter: (QuickFilter) -> Unit = {},
+    lockedFolders: Set<String> = emptySet(),
+    onSelExtract: () -> Unit = {},
+    onSelTags: () -> Unit = {}
 ) {
     val s = LocalSpider.current
     val selectionMode = selectedKeys.isNotEmpty()
@@ -199,6 +206,13 @@ fun LibraryScreen(
                             )
                         }
 
+                        if (tab == LibTab.ALL || tab == LibTab.VIDEO || tab == LibTab.MUSIC) {
+                            item(key = "quick_filters") {
+                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    QuickFilter.entries.forEach { f -> GlassCategoryPill(f.label, quickFilter == f) { onQuickFilter(f) } }
+                                }
+                            }
+                        }
                         when {
                             // ── المجلدات ──
                             tab == LibTab.FOLDERS -> {
@@ -263,8 +277,10 @@ fun LibraryScreen(
                                                 Text("${playlists[name]?.size ?: 0} عنصر", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
                                             }
                                             IconButton(onClick = { onPlaylistPlay(name) }) { Icon(Icons.Rounded.PlayCircle, "تشغيل", tint = s.primary) }
-                                            IconButton(onClick = { onPlaylistRename(name) }) { Icon(Icons.Rounded.Edit, "تسمية", tint = Color.White.copy(alpha = 0.7f)) }
-                                            IconButton(onClick = { onPlaylistDelete(name) }) { Icon(Icons.Rounded.Delete, "حذف", tint = Color(0xFFFF6B6B)) }
+                                            if (!isSmartPlaylist(name)) {
+                                                IconButton(onClick = { onPlaylistRename(name) }) { Icon(Icons.Rounded.Edit, "تسمية", tint = Color.White.copy(alpha = 0.7f)) }
+                                                IconButton(onClick = { onPlaylistDelete(name) }) { Icon(Icons.Rounded.Delete, "حذف", tint = Color(0xFFFF6B6B)) }
+                                            }
                                         }
                                     }
                                 }
@@ -345,6 +361,8 @@ fun LibraryScreen(
                         Text("${selectedKeys.size} محدد", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         IconButton(onClick = onSelAddPlaylist) { Icon(Icons.Rounded.PlaylistAdd, "قائمة", tint = Color.White) }
                         IconButton(onClick = onSelFavorite) { Icon(Icons.Rounded.Favorite, "مفضلة", tint = s.primary) }
+                        IconButton(onClick = onSelTags) { Icon(Icons.Rounded.Edit, "وسوم", tint = Color.White) }
+                        IconButton(onClick = onSelExtract) { Icon(Icons.Rounded.AudioFile, "استخراج صوت", tint = Color.White) }
                         IconButton(onClick = onSelVault) { Icon(Icons.Rounded.Lock, "خزنة", tint = Color.White) }
                         IconButton(onClick = onSelDelete) { Icon(Icons.Rounded.Delete, "حذف", tint = Color(0xFFFF6B6B)) }
                     }

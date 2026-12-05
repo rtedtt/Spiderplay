@@ -638,7 +638,10 @@ data class SettingsUi(
     val batteryLevel: Int,
     val controlsHideSec: Int = 4,
     val topItems: List<String> = emptyList(),
-    val accentAll: Boolean = false
+    val accentAll: Boolean = false,
+    val amoled: Boolean = false,
+    val replayGain: Boolean = true,
+    val doubleTapSec: Int = 10
 )
 
 class SettingsCallbacks(
@@ -657,7 +660,10 @@ class SettingsCallbacks(
     val onGrantAllFiles: () -> Unit,
     val onDriveMode: () -> Unit,
     val onControlsHide: (Int) -> Unit = {},
-    val onAccentAll: (Boolean) -> Unit = {}
+    val onAccentAll: (Boolean) -> Unit = {},
+    val onAmoled: (Boolean) -> Unit = {},
+    val onReplayGain: (Boolean) -> Unit = {},
+    val onDoubleTapSec: (Int) -> Unit = {}
 )
 
 @Composable
@@ -758,6 +764,24 @@ fun SettingsSheet(ui: SettingsUi, cb: SettingsCallbacks, onDismiss: () -> Unit) 
                 }
             }
 
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("وضع AMOLED الأسود النقي", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("خلفيات #000000 وإيقاف التوهج والأنيميشن لتوفير البطارية", color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
+                }
+                Switch(checked = ui.amoled, onCheckedChange = cb.onAmoled)
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("مُسوّي مستوى الصوت (ReplayGain)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("يقرأ وسم REPLAYGAIN ويخفّض المقاطع الأعلى صوتاً", color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
+                }
+                Switch(checked = ui.replayGain, onCheckedChange = cb.onReplayGain)
+            }
+            Text("مدة القفز بالنقر المزدوج", color = ui.accent.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Row(Modifier.fillMaxWidth().horizontalScrollSafe(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(5, 10, 15, 30).forEach { v -> GlassCategoryPill("${v}s", ui.doubleTapSec == v) { cb.onDoubleTapSec(v) } }
+            }
             Text("إخفاء أشرطة الفيديو تلقائياً", color = ui.accent.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Row(Modifier.fillMaxWidth().horizontalScrollSafe(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0 to "لا تختفي", 3 to "3 ث", 4 to "4 ث", 6 to "6 ث", 10 to "10 ث").forEach { (v, l) ->

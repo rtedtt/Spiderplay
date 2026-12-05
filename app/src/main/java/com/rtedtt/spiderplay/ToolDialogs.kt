@@ -4,6 +4,9 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -186,7 +189,7 @@ fun SubtitleStyleSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun QueueSheet(exoPlayer: ExoPlayer, onDismiss: () -> Unit) {
+fun QueueSheet(exoPlayer: ExoPlayer, onSaveAsPlaylist: (String) -> Unit = {}, onDismiss: () -> Unit) {
     var version by remember { mutableIntStateOf(0) }
     DisposableEffect(exoPlayer) {
         val l = object : Player.Listener {
@@ -199,9 +202,13 @@ fun QueueSheet(exoPlayer: ExoPlayer, onDismiss: () -> Unit) {
     val count = exoPlayer.mediaItemCount
     val current = exoPlayer.currentMediaItemIndex
     val titles = remember(version, count) {
+        val seen = HashMap<String, Int>()
         List(count) { i ->
-            val md = exoPlayer.getMediaItemAt(i).mediaMetadata
-            (md.title?.toString() ?: "—") to (md.artist?.toString() ?: "")
+            val item = exoPlayer.getMediaItemAt(i)
+            val md = item.mediaMetadata
+            val n = (seen[item.mediaId] ?: 0)
+            seen[item.mediaId] = n + 1
+            Triple(md.title?.toString() ?: "—", md.artist?.toString() ?: "", item.mediaId + "#" + n)   // مفتاح ثابت وفريد حتى مع التكرار
         }
     }
     val listState = rememberLazyListState()
@@ -210,9 +217,15 @@ fun QueueSheet(exoPlayer: ExoPlayer, onDismiss: () -> Unit) {
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF151822), contentColor = Color.White) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 16.dp)) {
+            var saveName by remember { mutableStateOf("") }
             Text("📜 التالي في القائمة ($count)", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.padding(6.dp))
+            Text("اسحب ☰ لإعادة الترتيب • اضغط على عنصر لتشغيله", fontSize = 11.sp, color = Color.White.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 6.dp))
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(value = saveName, onValueChange = { saveName = it.take(30) }, label = { Text("اسم قائمة جديدة") }, singleLine = true, modifier = Modifier.weight(1f))
+                Button(onClick = { if (saveName.isNotBlank()) { onSaveAsPlaylist(saveName); saveName = "" } }, colors = ButtonDefaults.buttonColors(containerColor = primary)) { Text("حفظ", color = Color.White) }
+            }
             LazyColumn(Modifier.heightIn(max = 520.dp), state = listState, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                itemsIndexed(titles, key = { i, t -> "$i-${t.first}" }) { i, t ->
+                itemsIndexed(titles, key = { _, t -> t.third }) { i, t ->
                     val isCur = i == current
                     Row(
                         Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
@@ -228,6 +241,20 @@ fun QueueSheet(exoPlayer: ExoPlayer, onDismiss: () -> Unit) {
                             Text(t.first, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (t.second.isNotBlank()) Text(t.second, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, maxLines = 1)
                         }
+                        val rowIdx by rememberUpdatedState(i)
+                        Box(
+                            Modifier.size(44.dp).pointerInput(Unit) {
+                                var acc = 0f
+                                val step = 56.dp.toPx()
+                                detectDragGestures(onDragStart = { acc = 0f }) { change, drag ->
+                                    change.consume()
+                                    acc += drag.y
+                                    if (acc > step && rowIdx < exoPlayer.mediaItemCount - 1) { exoPlayer.moveMediaItem(rowIdx, rowIdx + 1); acc -= step }
+                                    else if (acc < -step && rowIdx > 0) { exoPlayer.moveMediaItem(rowIdx, rowIdx - 1); acc += step }
+                                }
+                            },
+                            contentAlignment = Alignment.Center
+                        ) { Icon(Icons.Rounded.DragHandle, "سحب", tint = Color.White.copy(alpha = 0.6f)) }
                         IconButton(onClick = { if (i > 0) exoPlayer.moveMediaItem(i, i - 1) }, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Rounded.KeyboardArrowUp, "أعلى", tint = Color.White.copy(alpha = if (i > 0) 0.85f else 0.25f))
                         }

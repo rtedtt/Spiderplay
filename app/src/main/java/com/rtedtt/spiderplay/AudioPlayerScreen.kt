@@ -5,6 +5,7 @@ package com.rtedtt.spiderplay
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Context
+import android.os.Build
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -98,6 +99,10 @@ import kotlin.math.max
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
+import kotlin.math.sin
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.ui.draw.blur
 
 
 // ───────────────────────── أدوات صغيرة مشتركة ─────────────────────────
@@ -380,149 +385,221 @@ fun FullScreenAudioPlayer(
                 }
             }
         } else {
-            // ── الوضع الرأسي ──
-            Column(
-                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 8.dp).verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    IconButton(onClick = onClose) { Icon(Icons.Rounded.KeyboardArrowDown, "تصغير", tint = Color.White, modifier = Modifier.size(32.dp)) }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(if (item.isVideo) "مشغل MV الهجين" else "قيد التشغيل الآن", color = Color.White.copy(alpha = 0.9f), fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        if (sleepRemainingMin != null) Text("💤 إيقاف بعد $sleepRemainingMin د", color = SpiderCyan, fontSize = 11.sp)
-                    }
-                    MoreMenu()
+            // ── الوضع الرأسي: تخطيط متناسب (بلا تمرير) — منطقة الغلاف تأخذ المساحة المتبقية ──
+            var lrcOffsetMs by remember(item.uniqueKey) { mutableLongStateOf(0L) }
+            val titleFont = when {
+                theme == SpiderLayoutTheme.CYBER_DECK -> FontFamily.Monospace
+                theme.serif -> FontFamily.Serif
+                else -> FontFamily.Default
+            }
+            val startAlign = theme.player == PlayerKind.HUD || theme.player == PlayerKind.SQUARE ||
+                theme.player == PlayerKind.LAYERED || theme.player == PlayerKind.WIDE || theme == SpiderLayoutTheme.NOIR_VINYL
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val compact = maxHeight < 660.dp
+                // تدرج ديناميكي من الغلاف (ضبابي) خلف الواجهة
+                if (!spider.saver && !spider.amoled && Build.VERSION.SDK_INT >= 31 &&
+                    (theme.player == PlayerKind.BLUR || theme.player == PlayerKind.COVER || theme.player == PlayerKind.STACK || theme.player == PlayerKind.CIRCLE)
+                ) {
+                    MediaThumbnailBox(item, Modifier.fillMaxSize().blur(80.dp).graphicsLayer { alpha = 0.38f }, 0, 128)
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)))))
                 }
-
-                if (item.isVideo) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        GlassCategoryPill("🎬 فيديو MV", isMvVideoVisible) { if (!isMvVideoVisible) onToggleMvVideo() }
-                        GlassCategoryPill("🎧 صوت فقط", !isMvVideoVisible) { if (isMvVideoVisible) onToggleMvVideo() }
-                        GlassCategoryPill("⛶ فيديو كامل", false, onExpandFullVideo)
+                Column(
+                    Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // الشريط العلوي
+                    Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        IconButton(onClick = onClose) { Icon(Icons.Rounded.KeyboardArrowDown, "تصغير", tint = Color.White, modifier = Modifier.size(32.dp)) }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(if (item.isVideo) "مشغل MV الهجين" else "قيد التشغيل الآن", color = Color.White.copy(alpha = 0.9f), fontWeight = FontWeight.Bold, fontSize = 14.sp, fontFamily = titleFont)
+                            if (sleepRemainingMin != null) Text("💤 إيقاف بعد $sleepRemainingMin د", color = SpiderCyan, fontSize = 11.sp)
+                        }
+                        MoreMenu()
                     }
-                }
+                    if (item.isVideo) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            GlassCategoryPill("🎬 فيديو MV", isMvVideoVisible) { if (!isMvVideoVisible) onToggleMvVideo() }
+                            GlassCategoryPill("🎧 صوت فقط", !isMvVideoVisible) { if (isMvVideoVisible) onToggleMvVideo() }
+                            GlassCategoryPill("⛶ فيديو كامل", false, onExpandFullVideo)
+                        }
+                    }
 
-                // منصّة العرض: كلمات / MV / أو عرض الثيم
-                val showMv = item.isVideo && isMvVideoVisible
-                if (showLyrics || showMv) {
-                    GlassCard(Modifier.fillMaxWidth().height(300.dp), cornerRadius = 28.dp, fillAlpha = 0.16f) {
-                        when {
-                            showLyrics && lyrics.isNotEmpty() -> LyricsView(lyrics, currentPos, { exoPlayer.seekTo(it) }, Modifier.fillMaxSize())
-                            showLyrics -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(20.dp)) {
-                                    Text("لا توجد كلمات متزامنة لهذا المقطع", color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                                    Spacer(Modifier.height(6.dp))
-                                    Text("ضع ملف .lrc بنفس اسم الأغنية أو اختره يدوياً", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, textAlign = TextAlign.Center)
-                                    Spacer(Modifier.height(10.dp))
-                                    Button(onClick = { lrcPicker.launch(arrayOf("*/*")) }, colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text("اختيار ملف .lrc", color = Color.White) }
+                    // منطقة الغلاف: تملأ المتبقي وتختار المقاس الأنسب
+                    BoxWithConstraints(
+                        Modifier.weight(1f).fillMaxWidth().pointerInput(theme.player) {
+                            var dy = 0f
+                            detectVerticalDragGestures(onDragStart = { dy = 0f }, onDragEnd = { if (dy > 150f) onClose() }) { _, d -> dy += d }
+                        }.pointerInput(theme.player) {
+                            if (theme.player != PlayerKind.VINYL) {
+                                var dx = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { dx = 0f },
+                                    onDragEnd = { if (dx < -120f) { swipeTick(); onNext() } else if (dx > 120f) { swipeTick(); onPrevious() } }
+                                ) { change, d -> change.consume(); dx += d }
+                            }
+                        },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val cap = if (theme == SpiderLayoutTheme.NOIR_VINYL) 460.dp else 400.dp
+                        val side = minOf(maxWidth, maxHeight).coerceAtMost(cap)
+                        val showMv = item.isVideo && isMvVideoVisible
+                        if (showLyrics || showMv) {
+                            GlassCard(Modifier.fillMaxSize().padding(vertical = 6.dp), cornerRadius = 28.dp, fillAlpha = 0.16f) {
+                                Column(Modifier.fillMaxSize()) {
+                                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                                        when {
+                                            showLyrics && lyrics.isNotEmpty() -> LyricsView(lyrics, currentPos + lrcOffsetMs, { exoPlayer.seekTo((it - lrcOffsetMs).coerceAtLeast(0L)) }, Modifier.fillMaxSize())
+                                            showLyrics -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(20.dp)) {
+                                                    Text("لا توجد كلمات متزامنة لهذا المقطع", color = Color.White, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                                                    Spacer(Modifier.height(6.dp))
+                                                    Text("ضع ملف .lrc بنفس اسم الأغنية أو اختره يدوياً", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, textAlign = TextAlign.Center)
+                                                    Spacer(Modifier.height(10.dp))
+                                                    Button(onClick = { lrcPicker.launch(arrayOf("*/*")) }, colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text("اختيار ملف .lrc", color = Color.White) }
+                                                }
+                                            }
+                                            else -> AndroidView(
+                                                factory = { ctx ->
+                                                    (LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false) as PlayerView).apply {
+                                                        player = exoPlayer; useController = false
+                                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                                    }
+                                                },
+                                                update = { it.player = exoPlayer },
+                                                onRelease = { it.player = null },
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                    }
+                                    if (showLyrics && lyrics.isNotEmpty()) {
+                                        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                                            GlassCategoryPill("⏪ −0.5ث", false) { lrcOffsetMs -= 500L }
+                                            Text(String.format(java.util.Locale.US, " %+.1fs ", lrcOffsetMs / 1000f), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                                            GlassCategoryPill("+0.5ث ⏩", false) { lrcOffsetMs += 500L }
+                                        }
+                                    }
                                 }
                             }
-                            else -> AndroidView(
-                                factory = { ctx ->
-                                    (LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false) as PlayerView).apply {
-                                        player = exoPlayer; useController = false
-                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        } else {
+                            when (theme.player) {
+                                PlayerKind.VINYL -> VinylTurntableWithTonearm(
+                                    item = item, isPlaying = isPlaying, progress = frac, onSeekBy = seekBy,
+                                    modifier = Modifier.size(side), rim = rimColor, labelTint = labelTint
+                                )
+                                PlayerKind.STACK -> StackedArt(item, rotated = true, side = (side - 52.dp).coerceAtLeast(150.dp))
+                                PlayerKind.LAYERED -> StackedArt(item, rotated = false, side = (side - 52.dp).coerceAtLeast(150.dp))
+                                PlayerKind.FRAMED -> GoldFramedArt(item, side = side * 0.92f)
+                                PlayerKind.RING -> RingArt(item, frac, side * 0.92f)
+                                PlayerKind.HUD -> Box(
+                                    Modifier.size(side * 0.88f)
+                                        .border(1.dp, accent.copy(alpha = 0.5f), CutCornerShape(14.dp))
+                                        .padding(8.dp).goldCorners(accent, len = 26.dp).clip(CutCornerShape(8.dp))
+                                ) { MediaThumbnailBox(item, Modifier.fillMaxSize(), 0, 512) }
+                                PlayerKind.WIDE -> Box(Modifier.fillMaxWidth().aspectRatio(1.6f).clip(RoundedCornerShape(12.dp))) {
+                                    MediaThumbnailBox(item, Modifier.fillMaxSize(), 0, 512)
+                                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)))))
+                                }
+                                PlayerKind.CIRCLE -> Box(
+                                    Modifier.size(side * 0.86f)
+                                        .shadow(18.dp, CircleShape, ambientColor = accent, spotColor = accent)
+                                        .clip(CircleShape)
+                                        .border(3.dp, Brush.sweepGradient(listOf(accent, spider.secondary, accent)), CircleShape)
+                                        .padding(7.dp).clip(CircleShape)
+                                ) { MediaThumbnailBox(item, Modifier.fillMaxSize(), 400, 512) }
+                                PlayerKind.SQUARE -> Box(
+                                    Modifier.size(side * 0.9f).shadow(16.dp, RoundedCornerShape(22.dp)).clip(RoundedCornerShape(22.dp))
+                                ) { MediaThumbnailBox(item, Modifier.fillMaxSize(), 22, 512) }
+                                PlayerKind.BLUR, PlayerKind.COVER -> {
+                                    val radius = when (theme) { SpiderLayoutTheme.OCEAN_ABYSS -> 40.dp; SpiderLayoutTheme.LAVENDER_GLASS -> 36.dp; else -> 28.dp }
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (!spider.saver && !spider.amoled && theme != SpiderLayoutTheme.CINEMA_DARK) {
+                                            Box(
+                                                Modifier.size(side)
+                                                    .graphicsLayer { val sc = if (isPlaying) 0.94f + 0.08f * abs(sin(halo.value * 2 * PI.toFloat() / 2f)) else 0.96f; scaleX = sc; scaleY = sc }
+                                                    .clip(RoundedCornerShape(34.dp))
+                                                    .background(Brush.radialGradient(listOf(palette.primaryGlow.copy(alpha = 0.35f), Color.Transparent)))
+                                            )
+                                        }
+                                        GlassCard(Modifier.size(side * 0.86f), cornerRadius = radius, fillAlpha = 0.16f) {
+                                            MediaThumbnailBox(item, Modifier.fillMaxSize(), radius.value.toInt(), 512)
+                                        }
                                     }
-                                },
-                                update = { it.player = exoPlayer },
-                                onRelease = { it.player = null },
-                                modifier = Modifier.fillMaxSize()
-                            )
+                                }
+                            }
                         }
                     }
-                } else Box(
-                    Modifier.fillMaxWidth().pointerInput(theme.player) {
-                        var dy = 0f
-                        detectVerticalDragGestures(
-                            onDragStart = { dy = 0f },
-                            onDragEnd = { if (dy > 150f) onClose() }
-                        ) { _, d -> dy += d }
-                    }.pointerInput(theme.player) {
-                        if (theme.player != PlayerKind.VINYL) {
-                            var dx = 0f
-                            detectHorizontalDragGestures(
-                                onDragStart = { dx = 0f },
-                                onDragEnd = { if (dx < -120f) { swipeTick(); onNext() } else if (dx > 120f) { swipeTick(); onPrevious() } }
-                            ) { change, d -> change.consume(); dx += d }
-                        }
-                    },
-                    contentAlignment = Alignment.Center
-                ) {
-                    when (theme.player) {
-                        PlayerKind.VINYL -> VinylTurntableWithTonearm(
-                            item = item, isPlaying = isPlaying, progress = frac, onSeekBy = seekBy,
-                            modifier = Modifier.fillMaxWidth(if (theme == SpiderLayoutTheme.NOIR_VINYL) 1f else 0.94f),
-                            rim = rimColor, labelTint = labelTint
-                        )
-                        PlayerKind.STACK -> StackedArt(item, rotated = true)
-                        PlayerKind.LAYERED -> StackedArt(item, rotated = false)
-                        PlayerKind.FRAMED -> GoldFramedArt(item)
-                        PlayerKind.RING -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { RingArt(item, frac, 276.dp) }
-                        PlayerKind.COVER -> Box(Modifier.fillMaxWidth().height(300.dp), contentAlignment = Alignment.Center) {
-                            if (!spider.saver && theme != SpiderLayoutTheme.CINEMA_DARK) {
-                                Box(
-                                    Modifier.size(300.dp)
-                                        .graphicsLayer { val sc = if (isPlaying) 0.96f + 0.1f * kotlin.math.abs(kotlin.math.sin(halo.value * 2 * PI.toFloat() / 2f)) else 1f; scaleX = sc; scaleY = sc }
-                                        .clip(RoundedCornerShape(34.dp))
-                                        .background(Brush.radialGradient(listOf(palette.primaryGlow.copy(alpha = 0.35f), Color.Transparent)))
+
+                    // العنوان (محاذاة ونمط حسب الثيم)
+                    Spacer(Modifier.height(if (compact) 4.dp else 10.dp))
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (startAlign) Alignment.Start else Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (theme == SpiderLayoutTheme.MIDNIGHT_GOLD) Text("◆ ━━━━━ ◆", color = accent, fontSize = 11.sp, letterSpacing = 2.sp)
+                        if (theme == SpiderLayoutTheme.CYBER_DECK) Text("◢ NOW PLAYING // ${if (isPlaying) "LIVE" else "HOLD"}", color = accent, fontSize = 10.sp, fontFamily = FontFamily.Monospace, letterSpacing = 1.sp)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f), horizontalAlignment = if (startAlign) Alignment.Start else Alignment.CenterHorizontally) {
+                                Text(
+                                    item.title, color = Color.White, fontSize = if (startAlign) 24.sp else 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+                                    modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE), fontFamily = titleFont,
+                                    textAlign = if (startAlign) TextAlign.Start else TextAlign.Center
+                                )
+                                Text(
+                                    item.subtitle, color = Color.White.copy(alpha = 0.72f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth(), textAlign = if (startAlign) TextAlign.Start else TextAlign.Center, fontFamily = titleFont
                                 )
                             }
-                            GlassCard(Modifier.size(265.dp), cornerRadius = 28.dp, fillAlpha = 0.16f) {
-                                MediaThumbnailBox(item, Modifier.fillMaxSize(), 28, 512)
+                            if (startAlign) {
+                                IconButton(onClick = onToggleFavorite) {
+                                    Icon(if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "مفضلة", tint = if (isFavorite) accent else Color.White, modifier = Modifier.size(26.dp))
+                                }
                             }
                         }
+                        if (theme == SpiderLayoutTheme.MIDNIGHT_GOLD) Text("◆ ━━━━━ ◆", color = accent, fontSize = 11.sp, letterSpacing = 2.sp)
                     }
-                }
 
-                // العنوان
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        item.title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 12.dp).basicMarquee(),
-                        fontFamily = if (theme.serif) FontFamily.Serif else FontFamily.Default
-                    )
-                    Text(item.subtitle, color = Color.White.copy(alpha = 0.72f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-
-                // شريط التقديم + التحكم (بدون صندوق)
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
-                        ThemedSeekBar(frac, { exoPlayer.seekTo((it * safeDuration).toLong()) }, seed = seedVal)
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.SpaceBetween) {
-                            Text(formatDuration(currentPos), color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp)
-                            Text(formatDuration(duration), color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp)
+                    // شريط التقديم + التحكم (بلا صناديق)
+                    Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Column(Modifier.fillMaxWidth()) {
+                            ThemedSeekBar(frac, { exoPlayer.seekTo((it * safeDuration).toLong()) }, seed = seedVal)
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.SpaceBetween) {
+                                Text(formatDuration(currentPos), color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp)
+                                Text(formatDuration(duration), color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp)
+                            }
+                            Spacer(Modifier.height(if (compact) 0.dp else 4.dp))
+                            AudioControls(exoPlayer, shuffle, repeat, isPlaying, onPrevious, onNext, playSize = if (compact) 56.dp else 64.dp, compact = false)
                         }
-                        Spacer(Modifier.height(6.dp))
-                        AudioControls(exoPlayer, shuffle, repeat, isPlaying, onPrevious, onNext, playSize = 64.dp, compact = false)
                     }
-                }
 
-                // الأدوات
-                AudioToolsRow(
-                    labeled = theme.nav == NavKind.NOIR_DOCK,
-                    tools = listOf(
-                        ToolItem(if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "مفضلة", null, isFavorite, null, onToggleFavorite),
-                        ToolItem(Icons.Rounded.Lyrics, "كلمات", null, showLyrics, null) { showLyrics = !showLyrics },
-                        ToolItem(Icons.Rounded.QueueMusic, "القائمة", null, false, null, onOpenQueue),
-                        ToolItem(Icons.Rounded.GraphicEq, "معادل", null, false, SpiderCyan, onOpenEqualizer),
-                        ToolItem(Icons.Rounded.Timer, "نوم", null, sleepRemainingMin != null, null, onOpenSleepTimer),
-                        ToolItem(null, "سرعة", "${speed}x", false, SpiderCyan) {
-                            onSpeedChange(if (speed == 1.0f) 1.25f else if (speed == 1.25f) 1.5f else 1.0f)
-                        }
+                    // الأدوات
+                    Spacer(Modifier.height(if (compact) 0.dp else 4.dp))
+                    AudioToolsRow(
+                        labeled = theme.nav == NavKind.NOIR_DOCK,
+                        tools = listOf(
+                            ToolItem(if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "مفضلة", null, isFavorite, null, onToggleFavorite),
+                            ToolItem(Icons.Rounded.Lyrics, "كلمات", null, showLyrics, null) { showLyrics = !showLyrics },
+                            ToolItem(Icons.Rounded.QueueMusic, "القائمة", null, false, null, onOpenQueue),
+                            ToolItem(Icons.Rounded.GraphicEq, "معادل", null, false, SpiderCyan, onOpenEqualizer),
+                            ToolItem(Icons.Rounded.Timer, "نوم", null, sleepRemainingMin != null, null, onOpenSleepTimer),
+                            ToolItem(null, "سرعة", "${speed}x", false, SpiderCyan) {
+                                if (duration > 20 * 60_000L) {
+                                    // وضع الكتب الصوتية: خطوة دقيقة 0.05x
+                                    val next = (Math.round((speed + 0.05f) * 100f) / 100f)
+                                    onSpeedChange(if (next > 2.0f) 0.75f else next)
+                                } else onSpeedChange(if (speed == 1.0f) 1.25f else if (speed == 1.25f) 1.5f else 1.0f)
+                            }
+                        )
                     )
-                )
-
-                // المصوّر الحي / عدّادات VU
-                if (theme == SpiderLayoutTheme.CLASSIC_VINYL) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        VuMeter(isPlaying, Modifier.size(width = 140.dp, height = 62.dp), 1)
-                        VuMeter(isPlaying, Modifier.size(width = 140.dp, height = 62.dp), 5)
+                    if (!compact) {
+                        if (theme == SpiderLayoutTheme.CLASSIC_VINYL && maxHeight > 760.dp) {
+                            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                VuMeter(isPlaying, Modifier.size(width = 130.dp, height = 52.dp), 1)
+                                VuMeter(isPlaying, Modifier.size(width = 130.dp, height = 52.dp), 5)
+                            }
+                        } else if (theme.player != PlayerKind.VINYL && maxHeight > 700.dp) {
+                            LiveVisualizer(isPlaying, Modifier.fillMaxWidth().padding(top = 2.dp).height(28.dp))
+                        }
                     }
-                } else if (theme.player == PlayerKind.COVER) {
-                    LiveVisualizer(isPlaying, Modifier.fillMaxWidth().height(40.dp))
+                    Spacer(Modifier.height(6.dp))
                 }
-                Spacer(Modifier.height(6.dp))
             }
         }
     }
