@@ -19,8 +19,8 @@ android {
         applicationId = "com.rtedtt.spiderplay"
         minSdk = 26
         targetSdk = 35
-        versionCode = 50
-        versionName = "5.0"
+        versionCode = 60
+        versionName = "6.0"
     }
 
     signingConfigs {
@@ -83,9 +83,9 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.4.1")
     implementation("androidx.media3:media3-session:1.4.1")
     implementation("androidx.media3:media3-common:1.4.1")
-implementation("androidx.media3:media3-extractor:1.4.1")
     implementation("com.google.guava:guava:33.2.1-android")
 
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")
 }
