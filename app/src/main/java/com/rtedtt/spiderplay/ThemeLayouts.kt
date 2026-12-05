@@ -194,6 +194,7 @@ private val navItems = listOf(
     Icons.Rounded.Movie to "فيديو",
     Icons.Rounded.MusicNote to "موسيقى",
     Icons.Rounded.Folder to "المجلدات",
+    Icons.Rounded.Cloud to "أونلاين",
     Icons.Rounded.Apps to "الأدوات"
 )
 

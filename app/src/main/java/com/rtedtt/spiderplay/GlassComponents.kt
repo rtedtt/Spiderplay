@@ -641,7 +641,11 @@ data class SettingsUi(
     val accentAll: Boolean = false,
     val amoled: Boolean = false,
     val replayGain: Boolean = true,
-    val doubleTapSec: Int = 10
+    val doubleTapSec: Int = 10,
+    val streamQuality: Int = 1,
+    val cacheMb: Long = 0L,
+    val lockedFolders: List<String> = emptyList(),
+    val barButtons: List<String> = listOf("rotate", "lock", "speed", "audio")
 )
 
 class SettingsCallbacks(
@@ -663,7 +667,11 @@ class SettingsCallbacks(
     val onAccentAll: (Boolean) -> Unit = {},
     val onAmoled: (Boolean) -> Unit = {},
     val onReplayGain: (Boolean) -> Unit = {},
-    val onDoubleTapSec: (Int) -> Unit = {}
+    val onDoubleTapSec: (Int) -> Unit = {},
+    val onStreamQuality: (Int) -> Unit = {},
+    val onClearCache: () -> Unit = {},
+    val onUnlockFolder: (String) -> Unit = {},
+    val onBarButtons: (List<String>) -> Unit = {}
 )
 
 @Composable
@@ -782,6 +790,41 @@ fun SettingsSheet(ui: SettingsUi, cb: SettingsCallbacks, onDismiss: () -> Unit) 
             Row(Modifier.fillMaxWidth().horizontalScrollSafe(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(5, 10, 15, 30).forEach { v -> GlassCategoryPill("${v}s", ui.doubleTapSec == v) { cb.onDoubleTapSec(v) } }
             }
+            // ── البث والتحميل الأونلاين ──
+            Text("☁️ البث والتحميل الأونلاين", color = ui.accent.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text("جودة البث والتحميل (صوت فقط لتوفير الباقة)", color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
+            Row(Modifier.fillMaxWidth().horizontalScrollSafe(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StreamQuality.entries.forEachIndexed { i, q -> GlassCategoryPill(q.label, ui.streamQuality == i) { cb.onStreamQuality(i) } }
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text("الكاش المؤقت: ${ui.cacheMb} MB / 150 MB", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                GlassCategoryPill("مسح الكاش", false) { cb.onClearCache() }
+            }
+            // ── المجلدات المقفلة ──
+            Text("🔒 المجلدات المقفلة بالـ PIN", color = ui.accent.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            if (ui.lockedFolders.isEmpty()) {
+                Text("لا توجد مجلدات مقفلة. اضغط مطوّلاً على أي مجلد ثم «قفل المجلد».", color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
+            } else {
+                ui.lockedFolders.forEach { dir ->
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        Text(dir.substringAfterLast('/').ifBlank { dir }, color = Color.White, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                        GlassCategoryPill("فتح القفل 🔓", false) { cb.onUnlockFolder(dir) }
+                    }
+                }
+            }
+            // ── أزرار شريط الفيديو ──
+            Text("🎬 أزرار شريط الفيديو السفلي (اختر 4)", color = ui.accent.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text("الباقي يظهر في قائمة ⋮", color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
+            Row(Modifier.fillMaxWidth().horizontalScrollSafe(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("rotate" to "تدوير", "lock" to "قفل", "speed" to "سرعة", "audio" to "كموسيقى", "mv" to "MV", "night" to "ليلي", "mirror" to "قلب", "aspect" to "أبعاد", "pip" to "نافذة", "shot" to "لقطة").forEach { (id, label) ->
+                    val on = ui.barButtons.contains(id)
+                    GlassCategoryPill(label, on) {
+                        val next = if (on) ui.barButtons - id else if (ui.barButtons.size < 4) ui.barButtons + id else ui.barButtons
+                        if (next.isNotEmpty()) cb.onBarButtons(next)
+                    }
+                }
+            }
+
             Text("إخفاء أشرطة الفيديو تلقائياً", color = ui.accent.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Row(Modifier.fillMaxWidth().horizontalScrollSafe(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0 to "لا تختفي", 3 to "3 ث", 4 to "4 ث", 6 to "6 ث", 10 to "10 ث").forEach { (v, l) ->

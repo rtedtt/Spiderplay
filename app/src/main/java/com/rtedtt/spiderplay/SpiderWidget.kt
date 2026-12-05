@@ -88,6 +88,7 @@ object PlayerHolder {
         }
         return player ?: synchronized(this) {
             player ?: ExoPlayer.Builder(app, renderers)
+                .setMediaSourceFactory(YouTubeAudioEngine.mediaSourceFactory(app))
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA)

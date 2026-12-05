@@ -4,6 +4,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -91,7 +96,8 @@ fun LibraryScreen(
     onQuickFilter: (QuickFilter) -> Unit = {},
     lockedFolders: Set<String> = emptySet(),
     onSelExtract: () -> Unit = {},
-    onSelTags: () -> Unit = {}
+    onSelTags: () -> Unit = {},
+    onPlayNext: (MediaItemModel) -> Unit = {}
 ) {
     val s = LocalSpider.current
     val selectionMode = selectedKeys.isNotEmpty()
@@ -239,7 +245,7 @@ fun LibraryScreen(
                                     items(treeListing.dirs, key = { "dir_${it.first}" }) { (path, count) ->
                                         FolderCard(path.substringAfterLast('/'), "$count ملفات", { onTreeDir(path) }, { onFolderLong(path.substringAfterLast('/'), path) })
                                     }
-                                    mediaItems(treeListing.files, "tree", grid, selectedKeys, favorites, playCounts, ::click, onToggleSelect, onToggleFav, onMore)
+                                    mediaItems(treeListing.files, "tree", grid, selectedKeys, favorites, playCounts, ::click, onToggleSelect, onToggleFav, onMore, onPlayNext)
                                 } else if (selectedFolder == null) {
                                     items(folderGroups, key = { "folder_${it.name}" }) { g ->
                                         FolderCard(g.name, "${g.count} ملفات", { onSelectFolder(g.name) }, { onFolderLong(g.name, g.sampleDir) })
@@ -252,7 +258,7 @@ fun LibraryScreen(
                                             Text("كل المجلدات / $selectedFolder", color = SpiderCyan)
                                         }
                                     }
-                                    mediaItems(filtered, "fl", grid, selectedKeys, favorites, playCounts, ::click, onToggleSelect, onToggleFav, onMore)
+                                    mediaItems(filtered, "fl", grid, selectedKeys, favorites, playCounts, ::click, onToggleSelect, onToggleFav, onMore, onPlayNext)
                                 }
                             }
 
@@ -297,7 +303,7 @@ fun LibraryScreen(
                                         Button(onClick = { onPlaylistPlay(selectedPlaylist!!) }, colors = ButtonDefaults.buttonColors(containerColor = s.primary)) { Text("▶ تشغيل الكل", color = Color.White) }
                                     }
                                 }
-                                mediaItems(filtered, "pls", grid, selectedKeys, favorites, playCounts, ::click, onToggleSelect, onToggleFav, onMore)
+                                mediaItems(filtered, "pls", grid, selectedKeys, favorites, playCounts, ::click, onToggleSelect, onToggleFav, onMore, onPlayNext)
                             }
 
                             // ── باقي التبويبات ──
@@ -318,7 +324,7 @@ fun LibraryScreen(
                                 } else {
                                     if (tab == LibTab.MOST_PLAYED) item(key = "mp_title") { SectionTitle("الأكثر تشغيلاً 🔥") }
                                     if (showHome) item(key = "all_title") { SectionTitle("كل الملفات") }
-                                    mediaItems(filtered, "all", grid, selectedKeys, favorites, playCounts, ::click, onToggleSelect, onToggleFav, onMore)
+                                    mediaItems(filtered, "all", grid, selectedKeys, favorites, playCounts, ::click, onToggleSelect, onToggleFav, onMore, onPlayNext)
                                 }
                             }
                         }
@@ -398,7 +404,8 @@ private fun LazyListScope.mediaItems(
     onClick: (MediaItemModel) -> Unit,
     onLong: (MediaItemModel) -> Unit,
     onFav: (MediaItemModel) -> Unit,
-    onMore: (MediaItemModel) -> Unit
+    onMore: (MediaItemModel) -> Unit,
+    onPlayNext: (MediaItemModel) -> Unit = {}
 ) {
     if (grid) {
         val rows = list.chunked(2)
@@ -412,11 +419,48 @@ private fun LazyListScope.mediaItems(
         }
     } else {
         items(list, key = { "${prefix}_${it.uniqueKey}" }) { m ->
-            ThemedMediaRow(
-                item = m, isFav = favorites.contains(m.uniqueKey), isSelected = selected.contains(m.uniqueKey),
-                playCount = playCounts[m.uniqueKey] ?: 0,
-                onClick = { onClick(m) }, onLongClick = { onLong(m) }, onFav = { onFav(m) }, onMore = { onMore(m) }
-            )
+            SwipeActionRow(onRight = { onPlayNext(m) }, onLeft = { onFav(m) }, isFav = favorites.contains(m.uniqueKey)) {
+                ThemedMediaRow(
+                    item = m, isFav = favorites.contains(m.uniqueKey), isSelected = selected.contains(m.uniqueKey),
+                    playCount = playCounts[m.uniqueKey] ?: 0,
+                    onClick = { onClick(m) }, onLongClick = { onLong(m) }, onFav = { onFav(m) }, onMore = { onMore(m) }
+                )
+            }
         }
+    }
+}
+
+
+/** سحب أفقي سريع: يميناً = التشغيل التالي، يساراً = مفضلة (يرتد الصف تلقائياً بعد التنفيذ). */
+@Composable
+fun SwipeActionRow(onRight: () -> Unit, onLeft: () -> Unit, isFav: Boolean, content: @Composable () -> Unit) {
+    val s = LocalSpider.current
+    val haptic = rememberHaptic()
+    var dragging by remember { mutableStateOf(false) }
+    var raw by remember { mutableFloatStateOf(0f) }
+    val off by animateFloatAsState(if (dragging) raw else 0f, label = "swipeRow")
+    val rightCb by rememberUpdatedState(onRight)
+    val leftCb by rememberUpdatedState(onLeft)
+    Box(Modifier.fillMaxWidth()) {
+        if (off > 8f) Row(Modifier.matchParentSize().padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.PlaylistPlay, null, tint = s.primary, modifier = Modifier.size(26.dp))
+            Text("  التشغيل التالي", color = s.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+        if (off < -8f) Row(Modifier.matchParentSize().padding(end = 18.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            Text(if (isFav) "إزالة من المفضلة  " else "مفضلة  ", color = Color(0xFFFF6B8A), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Icon(Icons.Rounded.Favorite, null, tint = Color(0xFFFF6B8A), modifier = Modifier.size(24.dp))
+        }
+        Box(
+            Modifier.offset { androidx.compose.ui.unit.IntOffset(off.toInt(), 0) }.pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragging = true; raw = 0f },
+                    onDragEnd = {
+                        if (raw > 150f) { haptic(); rightCb() } else if (raw < -150f) { haptic(); leftCb() }
+                        dragging = false
+                    },
+                    onDragCancel = { dragging = false }
+                ) { change, d -> change.consume(); raw = (raw + d).coerceIn(-220f, 220f) }
+            }
+        ) { content() }
     }
 }

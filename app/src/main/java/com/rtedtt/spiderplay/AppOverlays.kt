@@ -90,6 +90,7 @@ fun AppOverlays(
     onGrantAllFiles: () -> Unit
 ) {
     with(vm) {
+    LaunchedEffect(showSettings) { if (showSettings) refreshCacheSize() }
     // ───── نوافذ مشتركة ─────
     val menuTarget = menuItem
     if (menuTarget != null) {
@@ -303,7 +304,8 @@ fun AppOverlays(
                     allMedia.firstOrNull { it.uniqueKey == e.key }?.let { "${it.title} — ${e.value}×" }
                 },
                 accentAll = accentAll,
-                amoled = amoledOn, replayGain = replayGainOn, doubleTapSec = doubleTapSec
+                amoled = amoledOn, replayGain = replayGainOn, doubleTapSec = doubleTapSec,
+                        streamQuality = streamQualityOrd, cacheMb = cacheMb, lockedFolders = lockedFolders.toList(), barButtons = barButtons
             ),
             cb = SettingsCallbacks(
                 onTheme = { themeName = it.name; prefs.setThemeName(it.name) },
@@ -335,7 +337,11 @@ fun AppOverlays(
                 onAccentAll = { v -> accentAll = v; prefs.setInt("accent_all", if (v) 1 else 0) },
                 onAmoled = { v -> amoledOn = v; prefs.setInt("amoled", if (v) 1 else 0) },
                 onReplayGain = { v -> replayGainOn = v; prefs.setInt("replaygain", if (v) 1 else 0); if (!v) exoPlayer.volume = 1f else applyReplayGain() },
-                onDoubleTapSec = { v -> doubleTapSec = v; prefs.setInt("double_tap_sec", v) }
+                onDoubleTapSec = { v -> doubleTapSec = v; prefs.setInt("double_tap_sec", v) },
+                        onStreamQuality = { setStreamQuality(it) },
+                        onClearCache = { clearStreamCache() },
+                        onUnlockFolder = { dir -> requireVault { toggleFolderLock(dir); toast("تم فتح قفل المجلد") } },
+                        onBarButtons = { setBarButtons(it) }
             ),
             onDismiss = { showSettings = false }
         )

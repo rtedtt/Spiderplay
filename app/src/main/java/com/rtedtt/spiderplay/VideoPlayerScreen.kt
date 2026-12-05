@@ -177,7 +177,7 @@ fun FullScreenVideoPlayer(
         exoPlayer.addListener(l)
         onDispose { exoPlayer.removeListener(l) }
     }
-    var manualOrientation by remember { mutableStateOf<Int?>(null) }
+    var manualOrientation by remember { mutableStateOf<Int?>(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT) }
     LaunchedEffect(videoSize, manualOrientation) {
         val target = manualOrientation ?: if (videoSize.width > 0 && videoSize.height > 0) {
             if (videoSize.height > videoSize.width) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
@@ -246,6 +246,42 @@ fun FullScreenVideoPlayer(
     LaunchedEffect(hudKind, hudValue) {
         if (hudKind != 0) { delay(900); hudKind = 0 }
     }
+    // ── أزرار الشريط السفلي القابلة للتخصيص (أهم 4 من الإعدادات) ──
+    val isLandNow = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val barIds = remember { (prefs.getString("bar_buttons", "rotate,lock,speed,audio") ?: "").split(",").filter { it.isNotBlank() }.take(4) }
+    val allActs = listOf(
+        BarAct("rotate", Icons.Rounded.ScreenRotation, if (isLandNow) "عمودي" else "أفقي", isLandNow) {
+            manualOrientation = if (isLandNow) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            gestureBanner = if (isLandNow) "📱 وضع عمودي" else "🖥 وضع أفقي"
+        },
+        BarAct("lock", Icons.Rounded.LockOpen, "قفل", false) { isLocked = true },
+        BarAct("speed", Icons.Rounded.Speed, "${speed}x", speed != 1.0f) {
+            onSpeedChange(when (speed) { 1.0f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 2.0f; else -> 1.0f })
+        },
+        BarAct("audio", Icons.Rounded.Headphones, "كموسيقى", false) { onSwitchToAudioOrMv(false) },
+        BarAct("mv", Icons.Rounded.MusicVideo, "وضع MV", false) { onSwitchToAudioOrMv(true) },
+        BarAct("night", Icons.Rounded.NightsStay, "ليلي", isNightMode) { isNightMode = !isNightMode },
+        BarAct("mirror", Icons.Rounded.Flip, "قلب", isMirrored) { isMirrored = !isMirrored },
+        BarAct("aspect", Icons.Rounded.AspectRatio, "أبعاد", resizeMode != AspectRatioFrameLayout.RESIZE_MODE_FIT) {
+            videoScale = 1f; videoOffset = Offset.Zero
+            resizeMode = when (resizeMode) {
+                AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+            }
+        },
+        BarAct("pip", Icons.Rounded.PictureInPictureAlt, "نافذة", false) {
+            activity?.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
+        },
+        BarAct("shot", Icons.Rounded.PhotoCamera, "لقطة", false) {
+            scope.launch {
+                val r = saveVideoFrame(context, item.uri, exoPlayer.currentPosition)
+                gestureBanner = if (r.isSuccess) "📸 تم الحفظ في Pictures/SpiderPlay" else "⚠️ تعذر حفظ اللقطة"
+            }
+        }
+    )
+    val chosenActs = barIds.mapNotNull { id -> allActs.firstOrNull { it.id == id } }
+
     // إخفاء تلقائي نظيف لأشرطة التحكم (المدة من الإعدادات؛ 0 = لا تختفي)
     val hideSec = remember { prefs.getInt("ctrl_hide_sec", 4) }
     LaunchedEffect(showControls, isPlaying, dragging, showTools, interactionTick) {
@@ -451,7 +487,6 @@ fun FullScreenVideoPlayer(
             }
         } else if (showControls) {
             val backIcon = if (LocalLayoutDirection.current == LayoutDirection.Rtl) Icons.Rounded.ArrowForwardIos else Icons.Rounded.ArrowBackIosNew
-            val isLandNow = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
             // ── شريط علوي نظيف: رجوع • العنوان • مفضلة • صورة داخل صورة • قائمة ⋮ ──
             GlassCard(
@@ -478,10 +513,13 @@ fun FullScreenVideoPlayer(
                 }
             }
 
-            // ── شريط التحكم السفلي النحيف العائم (LTR ثابت) ──
+            // ── شريط التحكم السفلي: عمودي (على طريقة Lark) أو نحيف في الأفقي ──
+            val tintFor: (BarAct) -> Color = { if (it.active) spider.primary else Color.White }
+            val seekKind = when (spider.theme.seek) { SeekKind.LASER, SeekKind.GOLD, SeekKind.SINE, SeekKind.NEUMORPH -> spider.theme.seek; else -> SeekKind.LINE }
+            val glassA = if (spider.theme == SpiderLayoutTheme.CINEMA_DARK) 0.06f else 0.20f
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Column(
-                    Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp).widthIn(max = 760.dp).fillMaxWidth(),
+                    Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp).widthIn(max = 760.dp).fillMaxWidth(),
                     horizontalAlignment = Alignment.End
                 ) {
                     // أزرار تخطي المقدمة فوق الزاوية اليمنى
@@ -495,46 +533,57 @@ fun FullScreenVideoPlayer(
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    GlassCard(Modifier.fillMaxWidth(), cornerRadius = 24.dp, fillAlpha = if (spider.theme == SpiderLayoutTheme.CINEMA_DARK) 0.06f else 0.20f) {
-                        Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(formatDuration(if (dragging) (dragFraction * safeDuration).toLong() else currentPos), color = Color.White.copy(alpha = 0.88f), fontSize = 11.sp)
-                                ThemedSeekBar(
-                                    fraction = if (dragging) dragFraction else (currentPos.toFloat() / safeDuration).coerceIn(0f, 1f),
-                                    onSeek = { dragging = true; dragFraction = it; touch() },
-                                    onSeekFinished = {
-                                        exoPlayer.seekTo((dragFraction * safeDuration).toLong())
-                                        dragging = false
-                                    },
-                                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                                    kind = when (spider.theme.seek) { SeekKind.LASER, SeekKind.GOLD, SeekKind.SINE, SeekKind.NEUMORPH -> spider.theme.seek; else -> SeekKind.LINE }
-                                )
+                    val seekBar: @Composable (Modifier) -> Unit = { mod ->
+                        ThemedSeekBar(
+                            fraction = if (dragging) dragFraction else (currentPos.toFloat() / safeDuration).coerceIn(0f, 1f),
+                            onSeek = { dragging = true; dragFraction = it; touch() },
+                            onSeekFinished = { exoPlayer.seekTo((dragFraction * safeDuration).toLong()); dragging = false },
+                            modifier = mod, kind = seekKind
+                        )
+                    }
+                    val curText = formatDuration(if (dragging) (dragFraction * safeDuration).toLong() else currentPos)
+                    if (!isLandNow) {
+                        // عمودي: كبسولة أدوات ← شريط تقديم ← صف التحكم
+                        GlassCard(Modifier.fillMaxWidth(), cornerRadius = 22.dp, fillAlpha = glassA) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+                                chosenActs.forEach { a -> BarBtn(a.icon, a.label, Modifier.weight(1f), tint = tintFor(a)) { touch(); a.action() } }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                            seekBar(Modifier)
+                            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                                Text(curText, color = Color.White.copy(alpha = 0.88f), fontSize = 11.sp)
                                 Text(formatDuration(duration), color = Color.White.copy(alpha = 0.88f), fontSize = 11.sp)
                             }
-                            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                                BarBtn(Icons.Rounded.LockOpen, "قفل", Modifier.weight(1f)) { touch(); isLocked = true }
-                                Column(
-                                    Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable {
-                                        touch()
-                                        onSpeedChange(when (speed) { 1.0f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 2.0f; else -> 1.0f })
-                                    }.padding(vertical = 3.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text("${speed}x", color = SpiderCyan, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.height(22.dp).wrapContentHeight())
-                                    Text("السرعة", color = Color.White.copy(alpha = 0.85f), fontSize = 9.sp, maxLines = 1)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
+                            Box(Modifier.size(52.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)).clickable { touch(); onPrevious() }, contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.SkipPrevious, "السابق", tint = Color.White, modifier = Modifier.size(28.dp))
+                            }
+                            Spacer(Modifier.width(26.dp))
+                            ThemedPlayButton(isPlaying = isPlaying, onClick = { touch(); if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }, size = 62.dp)
+                            Spacer(Modifier.width(26.dp))
+                            Box(Modifier.size(52.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)).clickable { touch(); onNext() }, contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.SkipNext, "التالي", tint = Color.White, modifier = Modifier.size(28.dp))
+                            }
+                        }
+                    } else {
+                        // أفقي: شريط واحد نحيف
+                        GlassCard(Modifier.fillMaxWidth(), cornerRadius = 24.dp, fillAlpha = glassA) {
+                            Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(curText, color = Color.White.copy(alpha = 0.88f), fontSize = 11.sp)
+                                    seekBar(Modifier.weight(1f).padding(horizontal = 8.dp))
+                                    Text(formatDuration(duration), color = Color.White.copy(alpha = 0.88f), fontSize = 11.sp)
                                 }
-                                BarBtn(Icons.Rounded.SkipPrevious, null, Modifier.weight(1f), iconSize = 30.dp) { touch(); onPrevious() }
-                                ThemedPlayButton(isPlaying = isPlaying, onClick = { touch(); if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }, size = 46.dp)
-                                BarBtn(Icons.Rounded.SkipNext, null, Modifier.weight(1f), iconSize = 30.dp) { touch(); onNext() }
-                                BarBtn(Icons.Rounded.MusicVideo, "وضع MV", Modifier.weight(1f)) { onSwitchToAudioOrMv(true) }
-                                BarBtn(Icons.Rounded.Headphones, "كموسيقى", Modifier.weight(1f)) { onSwitchToAudioOrMv(false) }
-                                BarBtn(
-                                    Icons.Rounded.ScreenRotation, if (isLandNow) "عمودي" else "أفقي", Modifier.weight(1f),
-                                    tint = if (manualOrientation != null) spider.primary else Color.White
-                                ) {
-                                    touch()
-                                    manualOrientation = if (isLandNow) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                    gestureBanner = if (isLandNow) "📱 وضع عمودي" else "🖥 وضع أفقي"
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                    chosenActs.take(2).forEach { a -> BarBtn(a.icon, a.label, Modifier.weight(1f), tint = tintFor(a)) { touch(); a.action() } }
+                                    BarBtn(Icons.Rounded.SkipPrevious, null, Modifier.weight(1f), iconSize = 30.dp) { touch(); onPrevious() }
+                                    ThemedPlayButton(isPlaying = isPlaying, onClick = { touch(); if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }, size = 44.dp)
+                                    BarBtn(Icons.Rounded.SkipNext, null, Modifier.weight(1f), iconSize = 30.dp) { touch(); onNext() }
+                                    chosenActs.drop(2).forEach { a -> BarBtn(a.icon, a.label, Modifier.weight(1f), tint = tintFor(a)) { touch(); a.action() } }
                                 }
                             }
                         }
@@ -616,6 +665,8 @@ fun FullScreenVideoPlayer(
                     stepFrame(exoPlayer, 1)
                     gestureBanner = "⏩ إطار للأمام"
                 },
+                *allActs.filter { a -> a.id in listOf("rotate", "lock", "speed", "audio", "mv", "pip") && chosenActs.none { it.id == a.id } }
+                    .map { a -> VTile(a.icon, a.label, null, a.active, a.id != "speed", a.action) }.toTypedArray(),
                 VTile(Icons.Rounded.Repeat, "تكرار مقطع A-B", abLabel, loopPointA != null, false) {
                     when {
                         loopPointA == null -> { loopPointA = currentPos; gestureBanner = "🔁 تم تحديد نقطة البداية A" }
@@ -638,6 +689,8 @@ private fun stepFrame(p: ExoPlayer, dir: Int) {
     p.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
     p.seekTo((p.currentPosition + dir * ms).coerceAtLeast(0L))
 }
+
+private class BarAct(val id: String, val icon: ImageVector, val label: String, val active: Boolean, val action: () -> Unit)
 
 /** زر صغير في شريط التحكم السفلي: أيقونة + اسم مصغّر اختياري. */
 @Composable

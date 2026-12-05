@@ -56,10 +56,45 @@ class MainActivity : ComponentActivity() {
     private val vm: SpiderViewModel by viewModels()
     private var pendingShortcut by mutableStateOf<String?>(null)
 
+    // أزرار نافذة صورة داخل صورة (السابق / تشغيل-إيقاف / التالي)
+    private val pipReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            when (i.action) {
+                "spider.PIP_PREV" -> vm.playAdjacent(-1)
+                "spider.PIP_TOGGLE" -> vm.togglePlay()
+                "spider.PIP_NEXT" -> vm.playAdjacent(1)
+            }
+            updatePip()
+        }
+    }
+
+    private fun remoteAction(icon: Int, title: String, action: String, req: Int) = android.app.RemoteAction(
+        android.graphics.drawable.Icon.createWithResource(this, icon), title, title,
+        android.app.PendingIntent.getBroadcast(this, req, Intent(action).setPackage(packageName), android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+    )
+
+    private fun pipParams(): PictureInPictureParams = PictureInPictureParams.Builder()
+        .setAspectRatio(Rational(16, 9))
+        .setActions(
+            listOf(
+                remoteAction(android.R.drawable.ic_media_previous, "السابق", "spider.PIP_PREV", 1),
+                remoteAction(if (vm.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, "تشغيل/إيقاف", "spider.PIP_TOGGLE", 2),
+                remoteAction(android.R.drawable.ic_media_next, "التالي", "spider.PIP_NEXT", 3)
+            )
+        ).build()
+
+    /** يحدّث أيقونة تشغيل/إيقاف داخل نافذة PiP. */
+    fun updatePip() { if (isInPictureInPictureMode) runCatching { setPictureInPictureParams(pipParams()) } }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         pendingShortcut = intent?.getStringExtra("spider_shortcut")
+        androidx.core.content.ContextCompat.registerReceiver(
+            this, pipReceiver,
+            android.content.IntentFilter().apply { addAction("spider.PIP_PREV"); addAction("spider.PIP_TOGGLE"); addAction("spider.PIP_NEXT") },
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         setContent {
             SpiderPlayRoot(vm, pendingShortcut, onShortcutConsumed = { pendingShortcut = null })
         }
@@ -78,14 +113,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         runCatching { vm.persistResume() }
+        // إغلاق نافذة PiP يدوياً يوقف التشغيل
+        if (isInPictureInPictureMode) vm.exoPlayer.pause()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(pipReceiver) }
+        super.onDestroy()
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (vm.videoActive) {
             runCatching {
-                enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
+                enterPictureInPictureMode(pipParams())
             }
         }
     }
@@ -166,17 +208,20 @@ fun SpiderPlayRoot(vm: SpiderViewModel, shortcut: String?, onShortcutConsumed: (
 
         ShakeEffect(shakeOn && currentItem != null) { playAdjacent(1) }
         HeadsetDisconnectEffect { exoPlayer.pause() }
+        LaunchedEffect(isPlaying) { (context as? MainActivity)?.updatePip() }
         LaunchedEffect(shortcut, allMedia.isNotEmpty()) { handleShortcut(shortcut, onShortcutConsumed) }
 
         // ───── زر الرجوع ─────
         val inTreeSub = tab == LibTab.FOLDERS && treeMode && treeDir != storageRoot()
-        val shouldIntercept = showDrive || showVideoOverlay || showFullAudio || selectionMode || inTreeSub ||
+        val shouldIntercept = showShorts || showOnline || showDrive || showVideoOverlay || showFullAudio || selectionMode || inTreeSub ||
             selectedFolder != null || selectedPlaylist != null || tab != LibTab.ALL || searchInput.isNotBlank()
         BackHandler(enabled = shouldIntercept) {
             when {
+                showShorts -> closeShorts()
                 showDrive -> showDrive = false
                 showVideoOverlay -> { exoPlayer.pause(); showVideoOverlay = false }
                 showFullAudio -> showFullAudio = false
+                showOnline -> showOnline = false
                 selectionMode -> clearSelection()
                 inTreeSub -> treeDir = treeDir.substringBeforeLast('/').ifEmpty { storageRoot() }
                 selectedFolder != null -> selectedFolder = null
@@ -191,6 +236,34 @@ fun SpiderPlayRoot(vm: SpiderViewModel, shortcut: String?, onShortcutConsumed: (
             Box(Modifier.fillMaxSize()) {
                 val cur = currentItem
             when {
+                showShorts -> {
+                    val shortsList = remember(visibleMedia) { visibleMedia.filter { it.isShort } }
+                    ShortsScreen(
+                        items = shortsList, exoPlayer = exoPlayer, isPlaying = isPlaying, currentPos = currentPos, duration = duration,
+                        favorites = favorites, onFav = { toggleFavorite(it) }, onClose = { closeShorts() }
+                    )
+                }
+                showOnline && !showFullAudio -> Box(Modifier.fillMaxSize()) {
+                    OnlineMusicScreen(
+                        query = onlineQuery, onQueryChange = { onlineQuery = it }, onSearch = { searchOnline(it) },
+                        results = onlineResults, loading = onlineLoading, error = onlineError,
+                        offline = onlineOffline || (!YouTubeAudioEngine.isOnline(context) && onlineResults.isEmpty()),
+                        history = onlineHistory, onClearHistory = { clearOnlineHistory() },
+                        downloadedIds = downloadedIds, downloadProgress = downloadProgress,
+                        playingId = onlineIdOf(cur), kbps = StreamQuality.entries[streamQualityOrd].kbps,
+                        onPlay = { playOnline(it) }, onDownload = { downloadOnline(it) },
+                        onGoLibrary = { showOnline = false; onlineOffline = false; tab = LibTab.MUSIC },
+                        onClose = { showOnline = false }
+                    )
+                    if (cur != null && !cur.isVideo) {
+                        AudioMiniPlayer(
+                            item = cur, isPlaying = isPlaying, progress = if (duration > 0) currentPos.toFloat() / duration else 0f,
+                            onTogglePlay = { togglePlay() }, onNext = { playAdjacent(1) }, onPrevious = { playAdjacent(-1) },
+                            onOpenFull = { showFullAudio = true },
+                            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp)
+                        )
+                    }
+                }
                 showDrive -> DriveModeScreen(
                     item = cur, isPlaying = isPlaying, currentPos = currentPos, duration = duration,
                     onTogglePlay = { togglePlay() }, onNext = { playAdjacent(1) }, onPrevious = { playAdjacent(-1) },
@@ -220,6 +293,7 @@ fun SpiderPlayRoot(vm: SpiderViewModel, shortcut: String?, onShortcutConsumed: (
                     onOpenQueue = { showQueue = true }, onAddToPlaylist = { pickerFor = listOf(cur) },
                     onEditTags = { tagItem = cur }, onTrim = { trimItem = cur },
                     onDriveMode = { showDrive = true }, onShowInfo = { inspect(cur) },
+                    onDownload = if (onlineIdOf(cur) != null) ({ downloadCurrentOnline() }) else null,
                     onClose = { showFullAudio = false }
                 )
                 else -> LibraryScreen(
@@ -227,13 +301,15 @@ fun SpiderPlayRoot(vm: SpiderViewModel, shortcut: String?, onShortcutConsumed: (
                     isRefreshing = isRefreshing, onRefresh = { isRefreshing = true; reloadMedia() },
                     requestPermission = { permissionLauncher.launch(requiredPermissions) },
                     tab = tab, onTab = { t ->
-                        if (t == LibTab.VAULT && !isVaultUnlocked) showVaultPin = true
+                        if (t == LibTab.SHORTS) openShorts()
+                        else if (t == LibTab.VAULT && !isVaultUnlocked) showVaultPin = true
                         else { tab = t; if (t != LibTab.FOLDERS) selectedFolder = null; selectedPlaylist = null }
                     },
                     navSelected = when (tab) { LibTab.ALL -> 0; LibTab.VIDEO -> 1; LibTab.MUSIC -> 2; LibTab.FOLDERS -> 3; else -> -1 },
                     onNav = { i ->
                         when (i) {
                             0 -> tab = LibTab.ALL; 1 -> tab = LibTab.VIDEO; 2 -> tab = LibTab.MUSIC; 3 -> tab = LibTab.FOLDERS
+                            4 -> { showOnline = true; refreshCacheSize() }
                             else -> showSettings = true
                         }
                         if (i in 0..3) { selectedFolder = null; selectedPlaylist = null }
@@ -268,6 +344,7 @@ fun SpiderPlayRoot(vm: SpiderViewModel, shortcut: String?, onShortcutConsumed: (
                     onSelVault = { val keys = selectedKeys; requireVault { hiddenKeys = prefs.addHidden(keys); toast("نُقل للخزنة 🔒"); clearSelection() } },
                     onSelDelete = { confirmDelete = selectedKeys.mapNotNull { byKey[it] } },
                     onSelClear = { clearSelection() },
+                    onPlayNext = { playNext(it) },
                     onSelExtract = { extractAudioBatch(selectedKeys.mapNotNull { byKey[it] }) },
                     onSelTags = { val sel = selectedKeys.mapNotNull { byKey[it] }.filter { !it.isVideo }; if (sel.isNotEmpty()) batchTagItems = sel else toast("حدّد ملفات صوتية") },
                     pinExists = prefs.getVaultPin() != null

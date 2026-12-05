@@ -93,8 +93,12 @@ data class MediaItemModel(
     val dateAdded: Long,
     val path: String = "",
     val mime: String = "",
-    val customCoverPath: String? = null
+    val customCoverPath: String? = null,
+    val width: Int = 0,
+    val height: Int = 0
 ) {
+    /** فيديو طولي قصير (ريلز/شورتس). */
+    val isShort: Boolean get() = isVideo && width > 0 && height > width && durationMs in 1..300_000L
     val uniqueKey: String get() = "${if (isVideo) "V" else "A"}_$id"
     val parentDir: String get() = path.substringBeforeLast('/', "")
     val fileName: String get() = path.substringAfterLast('/', title)
@@ -113,6 +117,7 @@ enum class SortOption(val label: String) {
 enum class LibTab(val label: String) {
     ALL("الكل"),
     VIDEO("فيديو"),
+    SHORTS("شورتس ▶"),
     MUSIC("موسيقى"),
     FOLDERS("المجلدات"),
     FAVORITES("المفضلة ❤️"),
@@ -370,7 +375,8 @@ suspend fun loadDeviceMedia(context: Context): List<MediaItemModel> = withContex
             MediaStore.Video.Media._ID, MediaStore.Video.Media.TITLE, MediaStore.Video.Media.DISPLAY_NAME,
             MediaStore.Video.Media.DURATION, MediaStore.Video.Media.SIZE,
             MediaStore.Video.Media.BUCKET_DISPLAY_NAME, MediaStore.Video.Media.DATE_ADDED,
-            MediaStore.Video.Media.DATA, MediaStore.Video.Media.MIME_TYPE
+            MediaStore.Video.Media.DATA, MediaStore.Video.Media.MIME_TYPE,
+            MediaStore.Video.Media.WIDTH, MediaStore.Video.Media.HEIGHT
         )
         resolver.query(
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI, proj, null, null,
@@ -385,6 +391,8 @@ suspend fun loadDeviceMedia(context: Context): List<MediaItemModel> = withContex
             val dateC = c.getColumnIndex(MediaStore.Video.Media.DATE_ADDED)
             val dataC = c.getColumnIndex(MediaStore.Video.Media.DATA)
             val mimeC = c.getColumnIndex(MediaStore.Video.Media.MIME_TYPE)
+            val wC = c.getColumnIndex(MediaStore.Video.Media.WIDTH)
+            val hC = c.getColumnIndex(MediaStore.Video.Media.HEIGHT)
             while (c.moveToNext()) {
                 val id = c.getLong(idC)
                 val t = if (titleC >= 0) c.getString(titleC) else null
@@ -401,7 +409,8 @@ suspend fun loadDeviceMedia(context: Context): List<MediaItemModel> = withContex
                         sizeBytes = size, folderName = folder, isVideo = true, albumArtUri = uri,
                         dateAdded = if (dateC >= 0) c.getLong(dateC) else 0L,
                         path = (if (dataC >= 0) c.getString(dataC) else null) ?: "",
-                        mime = (if (mimeC >= 0) c.getString(mimeC) else null) ?: "video/*"
+                        mime = (if (mimeC >= 0) c.getString(mimeC) else null) ?: "video/*",
+                        width = if (wC >= 0) c.getInt(wC) else 0, height = if (hC >= 0) c.getInt(hC) else 0
                     )
                 )
             }
@@ -505,6 +514,7 @@ suspend fun runLibraryQuery(all: List<MediaItemModel>, q: LibraryQuery): List<Me
             if (item.parentDir.isNotEmpty() && q.hiddenFolders.contains(item.parentDir)) return@filter false
             val tabOk = when (q.tab) {
                 LibTab.VIDEO -> item.isVideo
+                LibTab.SHORTS -> item.isShort
                 LibTab.MUSIC -> !item.isVideo
                 LibTab.FOLDERS -> q.folder == null || item.folderName == q.folder
                 LibTab.FAVORITES -> q.favorites.contains(item.uniqueKey)

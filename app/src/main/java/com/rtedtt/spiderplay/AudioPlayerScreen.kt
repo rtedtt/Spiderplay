@@ -99,6 +99,7 @@ import kotlin.math.max
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
+import coil.imageLoader
 import kotlin.math.sin
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.shape.CutCornerShape
@@ -274,6 +275,7 @@ fun FullScreenAudioPlayer(
     onTrim: () -> Unit,
     onDriveMode: () -> Unit,
     onShowInfo: () -> Unit,
+    onDownload: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -394,8 +396,13 @@ fun FullScreenAudioPlayer(
             }
             val startAlign = theme.player == PlayerKind.HUD || theme.player == PlayerKind.SQUARE ||
                 theme.player == PlayerKind.LAYERED || theme.player == PlayerKind.WIDE || theme == SpiderLayoutTheme.NOIR_VINYL
+            val coverColor = if (!spider.amoled && theme != SpiderLayoutTheme.CINEMA_DARK) rememberCoverColor(item) else null
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val compact = maxHeight < 660.dp
+                // تدرج لوني ديناميكي من ألوان الغلاف نفسه
+                if (coverColor != null && !spider.saver) {
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(coverColor.copy(alpha = 0.60f), coverColor.copy(alpha = 0.22f), Color.Transparent))))
+                }
                 // تدرج ديناميكي من الغلاف (ضبابي) خلف الواجهة
                 if (!spider.saver && !spider.amoled && Build.VERSION.SDK_INT >= 31 &&
                     (theme.player == PlayerKind.BLUR || theme.player == PlayerKind.COVER || theme.player == PlayerKind.STACK || theme.player == PlayerKind.CIRCLE)
@@ -569,11 +576,17 @@ fun FullScreenAudioPlayer(
                         }
                     }
 
+                    // سطر الكلمات الحالي
+                    val curLine = lyrics.lastOrNull { it.timeMs <= currentPos + lrcOffsetMs }?.text
+                    if (!curLine.isNullOrBlank()) {
+                        Text(curLine, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 1, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).basicMarquee(iterations = Int.MAX_VALUE))
+                    }
                     // الأدوات
                     Spacer(Modifier.height(if (compact) 0.dp else 4.dp))
+                    val extraTools = if (onDownload != null) listOf(ToolItem(Icons.Rounded.Download, "تحميل", null, false, SpiderCyan, onDownload)) else emptyList()
                     AudioToolsRow(
                         labeled = theme.nav == NavKind.NOIR_DOCK,
-                        tools = listOf(
+                        tools = extraTools + listOf(
                             ToolItem(if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "مفضلة", null, isFavorite, null, onToggleFavorite),
                             ToolItem(Icons.Rounded.Lyrics, "كلمات", null, showLyrics, null) { showLyrics = !showLyrics },
                             ToolItem(Icons.Rounded.QueueMusic, "القائمة", null, false, null, onOpenQueue),
@@ -589,12 +602,12 @@ fun FullScreenAudioPlayer(
                         )
                     )
                     if (!compact) {
-                        if (theme == SpiderLayoutTheme.CLASSIC_VINYL && this@BoxWithConstraints.maxHeight > 760.dp) {
+                        if (theme == SpiderLayoutTheme.CLASSIC_VINYL && maxHeight > 760.dp) {
                             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 VuMeter(isPlaying, Modifier.size(width = 130.dp, height = 52.dp), 1)
                                 VuMeter(isPlaying, Modifier.size(width = 130.dp, height = 52.dp), 5)
                             }
-                        } else if (theme.player != PlayerKind.VINYL && this@BoxWithConstraints.maxHeight > 700.dp) {
+                        } else if (theme.player != PlayerKind.VINYL && maxHeight > 700.dp) {
                             LiveVisualizer(isPlaying, Modifier.fillMaxWidth().padding(top = 2.dp).height(28.dp))
                         }
                     }
@@ -603,4 +616,38 @@ fun FullScreenAudioPlayer(
             }
         }
     }
+}
+
+
+/** يستخرج اللون السائد من غلاف الأغنية (لتدرج الخلفية الديناميكي). */
+@Composable
+fun rememberCoverColor(item: MediaItemModel): Color? {
+    val context = LocalContext.current
+    var color by remember(item.uniqueKey) { mutableStateOf<Color?>(null) }
+    LaunchedEffect(item.uniqueKey, item.customCoverPath) {
+        val model: Any? = if (item.customCoverPath != null) java.io.File(item.customCoverPath) else item.albumArtUri
+        if (model != null) {
+            color = withContext(Dispatchers.IO) {
+                runCatching {
+                    val req = coil.request.ImageRequest.Builder(context).data(model).size(32, 32).allowHardware(false).build()
+                    val bmp = (context.imageLoader.execute(req).drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                        ?: return@runCatching null
+                    var r = 0f; var g = 0f; var b = 0f; var wSum = 0f
+                    val hsv = FloatArray(3)
+                    for (x in 0 until bmp.width step 2) for (y in 0 until bmp.height step 2) {
+                        val p = bmp.getPixel(x, y)
+                        android.graphics.Color.colorToHSV(p, hsv)
+                        val w = 0.2f + hsv[1] * hsv[2]            // الألوان الزاهية أثقل وزناً
+                        r += android.graphics.Color.red(p) * w; g += android.graphics.Color.green(p) * w
+                        b += android.graphics.Color.blue(p) * w; wSum += w
+                    }
+                    if (wSum <= 0f) return@runCatching null
+                    android.graphics.Color.RGBToHSV((r / wSum).toInt(), (g / wSum).toInt(), (b / wSum).toInt(), hsv)
+                    hsv[1] = hsv[1].coerceAtLeast(0.45f); hsv[2] = hsv[2].coerceIn(0.35f, 0.72f)
+                    Color(android.graphics.Color.HSVToColor(hsv))
+                }.getOrNull()
+            }
+        }
+    }
+    return color
 }

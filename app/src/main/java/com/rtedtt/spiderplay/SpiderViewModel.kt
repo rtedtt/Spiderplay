@@ -45,7 +45,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -108,6 +107,23 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
     var replayGainOn by mutableStateOf(prefs.getInt("replaygain", 1) == 1)
     var doubleTapSec by mutableIntStateOf(prefs.getInt("double_tap_sec", 10))
     var hasPermission by mutableStateOf(false)
+
+    // ───── أونلاين + شورتس + شريط الفيديو ─────
+    var showOnline by mutableStateOf(false)
+    var onlineQuery by mutableStateOf("")
+    var onlineResults by mutableStateOf<List<OnlineTrack>>(emptyList())
+    var onlineLoading by mutableStateOf(false)
+    var onlineError by mutableStateOf<String?>(null)
+    var onlineOffline by mutableStateOf(false)
+    var onlineHistory by mutableStateOf((prefs.getString("yt_history", "") ?: "").split("|").filter { it.isNotBlank() })
+    var downloadProgress by mutableStateOf<Map<String, Float>>(emptyMap())
+    var downloadedIds by mutableStateOf((prefs.getString("yt_downloaded", "") ?: "").split("|").filter { it.isNotBlank() }.toSet())
+    var streamQualityOrd by mutableIntStateOf(prefs.getInt("yt_quality", 1).coerceIn(0, 2))
+    var cacheMb by mutableLongStateOf(0L)
+    val onlineItems = HashMap<String, MediaItemModel>()
+    private var onlineRetry = 0
+    var showShorts by mutableStateOf(false)
+    var barButtons by mutableStateOf((prefs.getString("bar_buttons", "rotate,lock,speed,audio") ?: "").split(",").filter { it.isNotBlank() }.take(4))
 
     // ───── بيانات المكتبة ─────
     var rawMedia by mutableStateOf<List<MediaItemModel>>(emptyList())
@@ -263,9 +279,10 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
         }
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val key = mediaItem?.mediaId
-            val item = key?.let { byKey[it] }
+            val item = key?.let { byKey[it] ?: onlineItems[it] }
             currentItem = item
             replayGainDb = null
+            onlineRetry = 0
             if (item != null) PlayerHolder.applyContentType(exoPlayer, item.isVideo)
             if (crossfadeSec == 0) exoPlayer.volume = 1f
             lastTransitionAt = SystemClock.elapsedRealtime()
@@ -293,7 +310,18 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
         }
         // ملف تالف: إشعار سريع ثم الانتقال للتالي دون توقف المشغل
         override fun onPlayerError(error: PlaybackException) {
-            toast("⚠️ تعذر تشغيل هذا الملف — تم التخطي للتالي")
+            val uri = exoPlayer.currentMediaItem?.localConfiguration?.uri
+            if (uri?.scheme == "spiderolx") {
+                // رابط أونلاين انتهت صلاحيته أو انقطع: أعد جلبه مرة واحدة بسلاسة
+                val id = uri.schemeSpecificPart.removePrefix("//")
+                if (onlineRetry < 1) {
+                    onlineRetry++
+                    YouTubeAudioEngine.invalidate(id)
+                    exoPlayer.prepare(); exoPlayer.play()
+                    return
+                }
+                toast(if (YouTubeAudioEngine.isOnline(context)) "تعذر بث هذا المقطع — تخطي للتالي" else "انقطع الاتصال — شغّل من المكتبة الأوفلاين")
+            } else toast("⚠️ تعذر تشغيل هذا الملف — تم التخطي للتالي")
             if (exoPlayer.hasNextMediaItem()) {
                 exoPlayer.seekToNextMediaItem()
                 exoPlayer.prepare()
@@ -312,6 +340,7 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        YouTubeAudioEngine.quality = StreamQuality.entries[streamQualityOrd]
         exoPlayer.addListener(playerListener)
         runCatching { app.contentResolver.registerContentObserver(MediaStore.Files.getContentUri("external"), true, storeObserver) }
         routeKey = currentRouteKey(audioMgr)
@@ -643,6 +672,96 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
             SpiderWidget.refresh(context)
             toast("تم تعديل ${items.size} ملف ✓")
         }
+    }
+
+    // ───── أونلاين ─────
+    fun searchOnline(q: String) {
+        val query = q.trim()
+        if (query.isEmpty()) return
+        if (!YouTubeAudioEngine.isOnline(context)) { onlineOffline = true; return }
+        onlineOffline = false; onlineLoading = true; onlineError = null
+        onlineHistory = (listOf(query) + onlineHistory.filter { it != query }).take(8)
+        prefs.setString("yt_history", onlineHistory.joinToString("|"))
+        viewModelScope.launch {
+            val r = YouTubeAudioEngine.searchTracks(query)
+            onlineResults = r
+            onlineLoading = false
+            if (r.isEmpty()) onlineError = "لم نجد نتائج — تأكد من الاتصال أو جرّب كلمات أخرى"
+        }
+    }
+
+    fun clearOnlineHistory() { onlineHistory = emptyList(); prefs.setString("yt_history", "") }
+
+    fun onlineIdOf(m: MediaItemModel?): String? =
+        m?.takeIf { it.uri.scheme == "spiderolx" }?.uri?.schemeSpecificPart?.removePrefix("//")
+
+    fun playOnline(t: OnlineTrack) {
+        if (!YouTubeAudioEngine.isOnline(context)) { onlineOffline = true; return }
+        val models = onlineResults.map { it.toModel() }
+        models.forEach { onlineItems[it.uniqueKey] = it }
+        val start = models.firstOrNull { onlineIdOf(it) == t.videoId } ?: t.toModel().also { onlineItems[it.uniqueKey] = it }
+        playFrom(models.ifEmpty { listOf(start) }, start)
+    }
+
+    fun downloadOnline(t: OnlineTrack) {
+        if (downloadedIds.contains(t.videoId) || downloadProgress.containsKey(t.videoId)) return
+        if (!YouTubeAudioEngine.isOnline(context)) { toast("لا يوجد اتصال بالإنترنت"); return }
+        downloadProgress = downloadProgress + (t.videoId to 0f)
+        viewModelScope.launch {
+            val r = YouTubeAudioEngine.downloadTrack(context, t) { p -> downloadProgress = downloadProgress + (t.videoId to p) }
+            r.onSuccess { res ->
+                rawMedia = loadDeviceMedia(context)
+                val saved = rawMedia.firstOrNull { !it.isVideo && it.uri == res.uri }
+                if (saved != null) {
+                    prefs.setMetaOverride(saved.uniqueKey, MetaOverride(t.title, t.channel, res.coverPath))
+                    metaOverrides = prefs.getMetaOverrides()
+                }
+                downloadedIds = downloadedIds + t.videoId
+                prefs.setString("yt_downloaded", downloadedIds.joinToString("|"))
+                toast("تم التحميل ✓ — ستجده في تبويب «الموسيقى» ويعمل أوفلاين")
+            }.onFailure { toast("⚠️ تعذر التحميل: ${it.message ?: "خطأ غير معروف"}") }
+            downloadProgress = downloadProgress - t.videoId
+        }
+    }
+
+    /** تحميل المقطع الأونلاين الجاري تشغيله (زر داخل المشغل). */
+    fun downloadCurrentOnline() {
+        val m = currentItem ?: return
+        val id = onlineIdOf(m) ?: return
+        downloadOnline(OnlineTrack(id, m.title, m.subtitle, formatDuration(m.durationMs), m.durationMs, m.albumArtUri?.toString() ?: "https://i.ytimg.com/vi/$id/mqdefault.jpg"))
+    }
+
+    fun setStreamQuality(ord: Int) {
+        streamQualityOrd = ord.coerceIn(0, 2)
+        YouTubeAudioEngine.quality = StreamQuality.entries[streamQualityOrd]
+        prefs.setInt("yt_quality", streamQualityOrd)
+    }
+
+    fun refreshCacheSize() { viewModelScope.launch { cacheMb = withContext(Dispatchers.IO) { YouTubeAudioEngine.cacheSizeMb(context) } } }
+
+    fun clearStreamCache() {
+        viewModelScope.launch { withContext(Dispatchers.IO) { YouTubeAudioEngine.clearCache(context) }; cacheMb = 0L; toast("تم مسح الكاش المؤقت") }
+    }
+
+    // ───── شورتس ─────
+    fun openShorts(start: MediaItemModel? = null) {
+        val list = visibleMedia.filter { it.isShort }
+        if (list.isEmpty()) { toast("لا توجد فيديوهات طولية قصيرة بعد"); return }
+        playFrom(list, start ?: list.first())
+        exoPlayer.repeatMode = Player.REPEAT_MODE_ONE
+        showVideoOverlay = false; showFullAudio = false; showShorts = true
+    }
+
+    fun closeShorts() {
+        exoPlayer.pause()
+        exoPlayer.repeatMode = Player.REPEAT_MODE_OFF
+        exoPlayer.volume = 1f
+        showShorts = false
+    }
+
+    fun setBarButtons(ids: List<String>) {
+        barButtons = ids.take(4)
+        prefs.setString("bar_buttons", barButtons.joinToString(","))
     }
 
     // ───── القوائم والخزنة ─────
