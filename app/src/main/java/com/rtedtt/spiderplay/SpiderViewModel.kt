@@ -117,7 +117,7 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
     var onlineError by mutableStateOf<String?>(null)
     var onlineOffline by mutableStateOf(false)
     var onlineHistory by mutableStateOf((prefs.getString("yt_history", "") ?: "").split("|").filter { it.isNotBlank() })
-    var downloadProgress by mutableStateOf<Map<String, Float>>(emptyMap())
+    var downloadProgress by mutableStateOf>(emptyMap())
     var downloadedIds by mutableStateOf((prefs.getString("yt_downloaded", "") ?: "").split("|").filter { it.isNotBlank() }.toSet())
     var streamQualityOrd by mutableIntStateOf(prefs.getInt("yt_quality", 1).coerceIn(0, 2))
     var cacheMb by mutableLongStateOf(0L)
@@ -125,12 +125,13 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
     private var onlineRetry = 0
     var showShorts by mutableStateOf(false)
     var barButtons by mutableStateOf((prefs.getString("bar_buttons", "rotate,lock,speed,audio") ?: "").split(",").filter { it.isNotBlank() }.take(4))
+        private set
 
     // ───── بيانات المكتبة ─────
     var rawMedia by mutableStateOf<List<MediaItemModel>>(emptyList())
     var metaOverrides by mutableStateOf(prefs.getMetaOverrides())
     var allMedia by mutableStateOf<List<MediaItemModel>>(emptyList())
-    var byKey by mutableStateOf<Map<String, MediaItemModel>>(emptyMap())
+    var byKey by mutableStateOf>(emptyMap())
     var visibleMedia by mutableStateOf<List<MediaItemModel>>(emptyList())
     var filteredMedia by mutableStateOf<List<MediaItemModel>>(emptyList())
     var folderGroups by mutableStateOf<List<FolderGroup>>(emptyList())
@@ -151,8 +152,8 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
     var hiddenFolders by mutableStateOf(prefs.getHiddenFolders())
     var lockedFolders by mutableStateOf(readLockedFolders())
     var historyKeys by mutableStateOf(prefs.getHistoryKeys())
-    var playlists by mutableStateOf<Map<String, List<String>>>(prefs.getPlaylists())
-    var smartPlaylists by mutableStateOf<Map<String, List<String>>>(emptyMap())
+    var playlists by mutableStateOf>>(prefs.getPlaylists())
+    var smartPlaylists by mutableStateOf>>(emptyMap())
     var playCounts by mutableStateOf(prefs.getPlayCounts())
     var listenMs by mutableLongStateOf(prefs.getTotalListenMs())
     var isGridView by mutableStateOf(prefs.isGridView())
