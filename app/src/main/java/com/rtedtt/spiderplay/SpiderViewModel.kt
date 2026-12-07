@@ -65,6 +65,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 
 
+typealias ProgressMap = Map<String, Float>
+typealias ItemMap = Map<String, MediaItemModel>
+
 /** مرشحات سريعة للمكتبة. */
 enum class QuickFilter(val label: String) {
     ALL("الكل"), HQ("HD / 4K"), SHORT("قصير < 1د"), LONG("طويل > 10د"), UNSEEN("غير مُشاهد")
@@ -117,7 +120,7 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
     var onlineError by mutableStateOf<String?>(null)
     var onlineOffline by mutableStateOf(false)
     var onlineHistory by mutableStateOf((prefs.getString("yt_history", "") ?: "").split("|").filter { it.isNotBlank() })
-    var downloadProgress by mutableStateOf>(emptyMap())
+    var downloadProgress: ProgressMap by mutableStateOf(emptyMap())
     var downloadedIds by mutableStateOf((prefs.getString("yt_downloaded", "") ?: "").split("|").filter { it.isNotBlank() }.toSet())
     var streamQualityOrd by mutableIntStateOf(prefs.getInt("yt_quality", 1).coerceIn(0, 2))
     var cacheMb by mutableLongStateOf(0L)
@@ -125,13 +128,12 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
     private var onlineRetry = 0
     var showShorts by mutableStateOf(false)
     var barButtons by mutableStateOf((prefs.getString("bar_buttons", "rotate,lock,speed,audio") ?: "").split(",").filter { it.isNotBlank() }.take(4))
-        private set
 
     // ───── بيانات المكتبة ─────
     var rawMedia by mutableStateOf<List<MediaItemModel>>(emptyList())
     var metaOverrides by mutableStateOf(prefs.getMetaOverrides())
     var allMedia by mutableStateOf<List<MediaItemModel>>(emptyList())
-    var byKey by mutableStateOf>(emptyMap())
+    var byKey: ItemMap by mutableStateOf(emptyMap())
     var visibleMedia by mutableStateOf<List<MediaItemModel>>(emptyList())
     var filteredMedia by mutableStateOf<List<MediaItemModel>>(emptyList())
     var folderGroups by mutableStateOf<List<FolderGroup>>(emptyList())
