@@ -1,34 +1,67 @@
 package com.rtedtt.spiderplay
 
 import android.Manifest
-import android.app.Application
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
-import android.content.IntentSender
 import android.content.pm.PackageManager
-import android.database.ContentObserver
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
+import android.os.Bundle
 import android.os.SystemClock
-import android.provider.MediaStore
+import android.speech.RecognizerIntent
+import android.util.Rational
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.app.Application
+import android.content.IntentSender
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.PlaybackException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
 
 
 /** مرشحات سريعة للمكتبة. */
@@ -83,7 +116,7 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
     var onlineError by mutableStateOf<String?>(null)
     var onlineOffline by mutableStateOf(false)
     var onlineHistory by mutableStateOf((prefs.getString("yt_history", "") ?: "").split("|").filter { it.isNotBlank() })
-    var downloadProgress by mutableStateOf>(emptyMap())
+    var downloadProgress by mutableStateOf<Map<String, Float>>(emptyMap())
     var downloadedIds by mutableStateOf((prefs.getString("yt_downloaded", "") ?: "").split("|").filter { it.isNotBlank() }.toSet())
     var streamQualityOrd by mutableIntStateOf(prefs.getInt("yt_quality", 1).coerceIn(0, 2))
     var cacheMb by mutableLongStateOf(0L)
@@ -91,13 +124,12 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
     private var onlineRetry = 0
     var showShorts by mutableStateOf(false)
     var barButtons by mutableStateOf((prefs.getString("bar_buttons", "rotate,lock,speed,audio") ?: "").split(",").filter { it.isNotBlank() }.take(4))
-        private set
 
     // ───── بيانات المكتبة ─────
     var rawMedia by mutableStateOf<List<MediaItemModel>>(emptyList())
     var metaOverrides by mutableStateOf(prefs.getMetaOverrides())
     var allMedia by mutableStateOf<List<MediaItemModel>>(emptyList())
-    var byKey by mutableStateOf>(emptyMap())
+    var byKey by mutableStateOf<Map<String, MediaItemModel>>(emptyMap())
     var visibleMedia by mutableStateOf<List<MediaItemModel>>(emptyList())
     var filteredMedia by mutableStateOf<List<MediaItemModel>>(emptyList())
     var folderGroups by mutableStateOf<List<FolderGroup>>(emptyList())
@@ -118,8 +150,8 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
     var hiddenFolders by mutableStateOf(prefs.getHiddenFolders())
     var lockedFolders by mutableStateOf(readLockedFolders())
     var historyKeys by mutableStateOf(prefs.getHistoryKeys())
-    var playlists by mutableStateOf>>(prefs.getPlaylists())
-    var smartPlaylists by mutableStateOf>>(emptyMap())
+    var playlists: Map<String, List<String>> by mutableStateOf(prefs.getPlaylists())
+    var smartPlaylists: Map<String, List<String>> by mutableStateOf(emptyMap())
     var playCounts by mutableStateOf(prefs.getPlayCounts())
     var listenMs by mutableLongStateOf(prefs.getTotalListenMs())
     var isGridView by mutableStateOf(prefs.isGridView())
@@ -131,10 +163,7 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
 
     /** القوائم المعروضة: الذكية أولاً ثم قوائم المستخدم. */
     val allPlaylists: Map<String, List<String>>
-        get() = LinkedHashMap<String, List<String>>().apply {
-            putAll(smartPlaylists)
-            putAll(playlists)
-        }
+        get() = LinkedHashMap<String, List<String>>().also { it.putAll(smartPlaylists); it.putAll(playlists) }
 
     private fun readLockedFolders(): Set<String> =
         (prefs.getString("locked_folders", "") ?: "").split("|").filter { it.isNotBlank() }.toSet()
@@ -250,7 +279,7 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
         }
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val key = mediaItem?.mediaId
-            val item: MediaItemModel? = key?.let { k -> byKey[k] ?: onlineItems[k] }
+            val item = key?.let { byKey[it] ?: onlineItems[it] }
             currentItem = item
             replayGainDb = null
             onlineRetry = 0
@@ -331,9 +360,9 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
 
     /** حفظ فوري لموضع الاستئناف عند الخروج/إطفاء الشاشة. */
     fun persistResume() {
-        val item = currentItem ?: return
-        if (item.isVideo || exoPlayer.duration > 15 * 60_000L) {
-            prefs.saveResumePosition(item.uniqueKey, exoPlayer.currentPosition.coerceAtLeast(0L))
+        val it = currentItem ?: return
+        if (it.isVideo || exoPlayer.duration > 15 * 60_000L) {
+            prefs.saveResumePosition(it.uniqueKey, exoPlayer.currentPosition.coerceAtLeast(0L))
         }
     }
 
@@ -344,9 +373,7 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
                 val merged = applyOverrides(raw, meta)
                 allMedia = merged
                 byKey = merged.associateBy { it.uniqueKey }
-                if (currentItem == null) {
-                    exoPlayer.currentMediaItem?.mediaId?.let { id -> currentItem = byKey[id] }
-                }
+                if (currentItem == null) exoPlayer.currentMediaItem?.mediaId?.let { currentItem = byKey[it] }
             }
         }
         viewModelScope.launch { snapshotFlow { searchInput }.collectLatest { delay(200); searchQuery = it } }
@@ -693,7 +720,7 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
                 prefs.setString("yt_downloaded", downloadedIds.joinToString("|"))
                 toast("تم التحميل ✓ — ستجده في تبويب «الموسيقى» ويعمل أوفلاين")
             }.onFailure { toast("⚠️ تعذر التحميل: ${it.message ?: "خطأ غير معروف"}") }
-            downloadProgress = downloadProgress.filterKeys { it != t.videoId }
+            downloadProgress = downloadProgress - t.videoId
         }
     }
 
@@ -742,9 +769,9 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addToPlaylist(name: String, items: List<MediaItemModel>) {
         if (isSmartPlaylist(name)) { toast("القوائم الذكية تُحدَّث تلقائياً"); return }
-        val cur = playlists[name] ?: emptyList()
+        val cur = playlists[name].orEmpty()
         val add = items.map { it.uniqueKey }.filter { !cur.contains(it) }
-        savePlaylists(LinkedHashMap<String, List<String>>(playlists).apply { put(name, cur + add) })
+        savePlaylists(LinkedHashMap(playlists).also { it[name] = cur + add })
         toast("أُضيف ${add.size} إلى «$name»")
     }
 
@@ -752,7 +779,7 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
     fun saveQueueAsPlaylist(name: String) {
         val keys = List(exoPlayer.mediaItemCount) { exoPlayer.getMediaItemAt(it).mediaId }.filter { it.isNotBlank() }
         if (keys.isEmpty() || name.isBlank()) return
-        savePlaylists(LinkedHashMap<String, List<String>>(playlists).apply { put(name.trim(), keys) })
+        savePlaylists(LinkedHashMap(playlists).also { it[name.trim()] = keys })
         toast("حُفظت القائمة «${name.trim()}» (${keys.size})")
     }
 
@@ -785,12 +812,9 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
                     return
                 }
             }
-            val match: MediaItemModel? = visibleMedia.firstOrNull { m -> m.title.contains(t, true) || m.subtitle.contains(t, true) }
-            if (match != null) {
-                val targetList: List<MediaItemModel> = visibleMedia.filter { m -> !m.isVideo }.ifEmpty { listOf(match) }
-                playFrom(targetList, match, forceMv = false)
-                toast("تشغيل: ${match.title}")
-            } else toast("لم أجد «$t»")
+            val match = visibleMedia.firstOrNull { it.title.contains(t, true) || it.subtitle.contains(t, true) }
+            if (match != null) { playFrom(visibleMedia.filter { !it.isVideo }.ifEmpty { listOf(match) }, match, forceMv = false); toast("تشغيل: ${match.title}") }
+            else toast("لم أجد «$t»")
         } else { searchInput = t; tab = LibTab.ALL }
     }
 
