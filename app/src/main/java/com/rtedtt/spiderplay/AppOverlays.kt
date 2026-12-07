@@ -341,7 +341,7 @@ fun AppOverlays(
                         onStreamQuality = { setStreamQuality(it) },
                         onClearCache = { clearStreamCache() },
                         onUnlockFolder = { dir -> requireVault { toggleFolderLock(dir); toast("تم فتح قفل المجلد") } },
-                        onBarButtons = { setBarButtons(it) }
+                        onBarButtons = { updateBarButtons(it) }
             ),
             onDismiss = { showSettings = false }
         )
