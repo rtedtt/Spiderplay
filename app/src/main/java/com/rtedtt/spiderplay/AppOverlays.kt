@@ -51,6 +51,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
 
 /** تعديل الفنان/الغلاف لعدة ملفات صوتية دفعة واحدة (العنوان يبقى كما هو). */
 @Composable
@@ -294,8 +298,12 @@ fun AppOverlays(
     }
     if (progressTitle != null) ProgressDialog(progressTitle!!, progressValue)
 
-    if (showSettings) {
-        SettingsSheet(
+    AnimatedVisibility(
+        visible = showSettings,
+        enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+        exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+    ) {
+        SettingsScreen(
             ui = SettingsUi(
                 theme, accent, saverManual, saverActive, hapticsOn, shakeOn, skipSilence, crossfadeSec, listenMs,
                 playCounts.values.sum(), hiddenFolders.toList(), allFilesAccessGranted(), batteryLevel,
@@ -305,7 +313,8 @@ fun AppOverlays(
                 },
                 accentAll = accentAll,
                 amoled = amoledOn, replayGain = replayGainOn, doubleTapSec = doubleTapSec,
-                        streamQuality = streamQualityOrd, cacheMb = cacheMb, lockedFolders = lockedFolders.toList(), barButtons = barButtons
+                        streamQuality = streamQualityOrd, cacheMb = cacheMb, lockedFolders = lockedFolders.toList(), barButtons = barButtons,
+                        wifiOnly = wifiOnly, autoOpen = autoOpenPlayer
             ),
             cb = SettingsCallbacks(
                 onTheme = { themeName = it.name; prefs.setThemeName(it.name) },
@@ -341,7 +350,9 @@ fun AppOverlays(
                         onStreamQuality = { setStreamQuality(it) },
                         onClearCache = { clearStreamCache() },
                         onUnlockFolder = { dir -> requireVault { toggleFolderLock(dir); toast("تم فتح قفل المجلد") } },
-                        onBarButtons = { updateBarButtons(it) }
+                        onBarButtons = { updateBarButtons(it) },
+                        onWifiOnly = { wifiOnly = it; prefs.setInt("wifi_only", if (it) 1 else 0) },
+                        onAutoOpen = { autoOpenPlayer = it; prefs.setInt("auto_open_player", if (it) 1 else 0) }
             ),
             onDismiss = { showSettings = false }
         )

@@ -125,7 +125,7 @@ fun LibraryScreen(
             else -> visible
         }
     }
-    val bottomPad = (if (current != null && theme != SpiderLayoutTheme.CLASSIC_VINYL) 190.dp else 120.dp)
+    val bottomPad = (if (current != null) 190.dp else 120.dp)
 
     fun click(m: MediaItemModel) {
         if (selectionMode) onToggleSelect(m) else onPlay(m, tab == LibTab.MUSIC && m.isVideo)
@@ -276,7 +276,12 @@ fun LibraryScreen(
                                 items(playlists.keys.toList(), key = { "pl_$it" }) { name ->
                                     GlassCard(Modifier.fillMaxWidth(), cornerRadius = 18.dp, onClick = { onSelectPlaylist(name) }) {
                                         Row(Modifier.padding(start = 16.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Rounded.QueueMusic, null, tint = SpiderCyan, modifier = Modifier.size(30.dp))
+                                            // غلاف القائمة = آخر عنصر أُضيف إليها (الذكية: أول عنصر)
+                                            val keys = playlists[name].orEmpty()
+                                            val coverItem = (if (isSmartPlaylist(name)) keys.firstOrNull() else keys.lastOrNull())
+                                                ?.let { k -> visible.firstOrNull { it.uniqueKey == k } }
+                                            if (coverItem != null) MediaThumbnailBox(coverItem, Modifier.size(48.dp), 10)
+                                            else Icon(Icons.Rounded.QueueMusic, null, tint = SpiderCyan, modifier = Modifier.size(30.dp))
                                             Spacer(Modifier.width(12.dp))
                                             Column(Modifier.weight(1f)) {
                                                 Text(name, color = Color.White, fontWeight = FontWeight.Bold)
@@ -345,7 +350,7 @@ fun LibraryScreen(
                 enter = slideInVertically { it }, exit = slideOutVertically { it }
             ) {
                 Column(Modifier.navigationBarsPadding()) {
-                    if (current != null && theme != SpiderLayoutTheme.CLASSIC_VINYL) {
+                    if (current != null) {
                         AudioMiniPlayer(
                             item = current, isPlaying = isPlaying, progress = progress, onTogglePlay = onTogglePlay,
                             onNext = onNext, onPrevious = onPrevious, onOpenFull = onOpenCurrent,

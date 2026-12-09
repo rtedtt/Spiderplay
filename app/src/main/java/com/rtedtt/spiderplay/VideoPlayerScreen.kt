@@ -116,6 +116,8 @@ fun FullScreenVideoPlayer(
     onPrevious: () -> Unit,
     onShowInfo: () -> Unit,
     onMinimize: () -> Unit = {},
+    onShare: () -> Unit = {},
+    onOpenQueue: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -559,6 +561,10 @@ fun FullScreenVideoPlayer(
                         }
                         Spacer(Modifier.height(8.dp))
                         Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
+                            Box(Modifier.size(46.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)).clickable { touch(); onOpenQueue() }, contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.QueueMusic, "قائمة الانتظار", tint = Color.White, modifier = Modifier.size(24.dp))
+                            }
+                            Spacer(Modifier.width(14.dp))
                             Box(Modifier.size(52.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)).clickable { touch(); onPrevious() }, contentAlignment = Alignment.Center) {
                                 Icon(Icons.Rounded.SkipPrevious, "السابق", tint = Color.White, modifier = Modifier.size(28.dp))
                             }
@@ -580,6 +586,7 @@ fun FullScreenVideoPlayer(
                                 }
                                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                                     chosenActs.take(2).forEach { a -> BarBtn(a.icon, a.label, Modifier.weight(1f), tint = tintFor(a)) { touch(); a.action() } }
+                                    BarBtn(Icons.Rounded.QueueMusic, null, Modifier.weight(1f), iconSize = 26.dp) { touch(); onOpenQueue() }
                                     BarBtn(Icons.Rounded.SkipPrevious, null, Modifier.weight(1f), iconSize = 30.dp) { touch(); onPrevious() }
                                     ThemedPlayButton(isPlaying = isPlaying, onClick = { touch(); if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }, size = 44.dp)
                                     BarBtn(Icons.Rounded.SkipNext, null, Modifier.weight(1f), iconSize = 30.dp) { touch(); onNext() }
@@ -667,6 +674,7 @@ fun FullScreenVideoPlayer(
                 },
                 *allActs.filter { a -> a.id in listOf("rotate", "lock", "speed", "audio", "mv", "pip") && chosenActs.none { it.id == a.id } }
                     .map { a -> VTile(a.icon, a.label, null, a.active, a.id != "speed", a.action) }.toTypedArray(),
+                VTile(Icons.Rounded.Share, "مشاركة الفيديو", null, false, true) { onShare() },
                 VTile(Icons.Rounded.Repeat, "تكرار مقطع A-B", abLabel, loopPointA != null, false) {
                     when {
                         loopPointA == null -> { loopPointA = currentPos; gestureBanner = "🔁 تم تحديد نقطة البداية A" }

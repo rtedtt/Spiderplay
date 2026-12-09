@@ -125,7 +125,8 @@ private fun AudioControls(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     playSize: Dp,
-    compact: Boolean
+    compact: Boolean,
+    onQueue: () -> Unit = {}
 ) {
     val accent = LocalSpider.current.primary
     val idle = Color.White.copy(alpha = 0.72f)
@@ -135,8 +136,10 @@ private fun AudioControls(
             exoPlayer.shuffleModeEnabled = !exoPlayer.shuffleModeEnabled
         }
         val skipMs = if (exoPlayer.duration > 15 * 60_000L) 15_000L else 10_000L
-        if (!compact) SmallIconBtn(Icons.Rounded.Replay10, "-${skipMs / 1000}", idle, iconSize = 26.dp) {
-            exoPlayer.seekTo((exoPlayer.currentPosition - skipMs).coerceAtLeast(0))
+        if (!compact) {
+            if (exoPlayer.duration > 15 * 60_000L) SmallIconBtn(Icons.Rounded.Replay10, "-${skipMs / 1000}", idle, iconSize = 26.dp) {
+                exoPlayer.seekTo((exoPlayer.currentPosition - skipMs).coerceAtLeast(0))
+            } else SmallIconBtn(Icons.Rounded.QueueMusic, "قائمة الانتظار", Color.White, iconSize = 24.dp, onClick = onQueue)
         }
         SmallIconBtn(Icons.Rounded.SkipPrevious, "السابق", Color.White, size = 46.dp, iconSize = 34.dp, onClick = onPrevious)
         ThemedPlayButton(isPlaying = isPlaying, onClick = { softToggle(exoPlayer, softScope) }, size = playSize)
@@ -343,7 +346,9 @@ fun FullScreenAudioPlayer(
     }
 
     ThemedBackground(palette.primaryGlow, palette.secondaryGlow) {
-        if (isLandscape) {
+        if (item.isVideo && isMvVideoVisible) {
+            MvFullView(exoPlayer, item, frac, currentPos, duration, safeDuration, isPlaying, isFavorite, onToggleFavorite, onToggleMvVideo, onPrevious, onNext, onOpenQueue, onClose)
+        } else if (isLandscape) {
             // ── الوضع الأفقي: أدوات مدمجة يسار + أسطوانة وذراع يمين بلا فراغات ──
             val tightLand = LocalConfiguration.current.screenWidthDp < 680
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -398,8 +403,7 @@ fun FullScreenAudioPlayer(
                 theme.player == PlayerKind.LAYERED || theme.player == PlayerKind.WIDE || theme == SpiderLayoutTheme.NOIR_VINYL
             val coverColor = if (!spider.amoled && theme != SpiderLayoutTheme.CINEMA_DARK) rememberCoverColor(item) else null
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val screenHeight = maxHeight
-                val compact = screenHeight < 660.dp
+                val compact = maxHeight < 660.dp
                 // تدرج لوني ديناميكي من ألوان الغلاف نفسه
                 if (coverColor != null && !spider.saver) {
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(coverColor.copy(alpha = 0.60f), coverColor.copy(alpha = 0.22f), Color.Transparent))))
@@ -573,7 +577,7 @@ fun FullScreenAudioPlayer(
                                 Text(formatDuration(duration), color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp)
                             }
                             Spacer(Modifier.height(if (compact) 0.dp else 4.dp))
-                            AudioControls(exoPlayer, shuffle, repeat, isPlaying, onPrevious, onNext, playSize = if (compact) 56.dp else 64.dp, compact = false)
+                            AudioControls(exoPlayer, shuffle, repeat, isPlaying, onPrevious, onNext, playSize = if (compact) 56.dp else 64.dp, compact = false, onQueue = onOpenQueue)
                         }
                     }
 
@@ -603,12 +607,12 @@ fun FullScreenAudioPlayer(
                         )
                     )
                     if (!compact) {
-                        if (theme == SpiderLayoutTheme.CLASSIC_VINYL && screenHeight > 760.dp) {
+                        if (theme == SpiderLayoutTheme.CLASSIC_VINYL && maxHeight > 760.dp) {
                             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 VuMeter(isPlaying, Modifier.size(width = 130.dp, height = 52.dp), 1)
                                 VuMeter(isPlaying, Modifier.size(width = 130.dp, height = 52.dp), 5)
                             }
-                        } else if (theme.player != PlayerKind.VINYL && screenHeight > 700.dp) {
+                        } else if (theme.player != PlayerKind.VINYL && maxHeight > 700.dp) {
                             LiveVisualizer(isPlaying, Modifier.fillMaxWidth().padding(top = 2.dp).height(28.dp))
                         }
                     }
@@ -651,4 +655,57 @@ fun rememberCoverColor(item: MediaItemModel): Color? {
         }
     }
     return color
+}
+
+
+/** وضع MV: الفيديو يملأ الشاشة (عمودي أو أفقي) مع أزرار فوقه كما في تصميم المشغل. */
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+private fun MvFullView(
+    exoPlayer: ExoPlayer, item: MediaItemModel, frac: Float, currentPos: Long, duration: Long, safeDuration: Long,
+    isPlaying: Boolean, isFavorite: Boolean, onToggleFavorite: () -> Unit, onToggleMv: () -> Unit,
+    onPrevious: () -> Unit, onNext: () -> Unit, onOpenQueue: () -> Unit, onClose: () -> Unit
+) {
+    val accent = LocalSpider.current.primary
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        AndroidView(
+            factory = { ctx ->
+                (LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false) as PlayerView).apply {
+                    player = exoPlayer; useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
+            },
+            update = { it.player = exoPlayer },
+            onRelease = { it.player = null },
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
+        Row(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose) { Icon(Icons.Rounded.KeyboardArrowDown, "تصغير", tint = Color.White, modifier = Modifier.size(30.dp)) }
+            Column(Modifier.weight(1f)) {
+                Text(item.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1, softWrap = false, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
+                Text(item.subtitle, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1)
+            }
+        }
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 18.dp, vertical = 12.dp).widthIn(max = 820.dp).fillMaxWidth()) {
+                ThemedSeekBar(frac, { exoPlayer.seekTo((it * safeDuration).toLong()) }, kind = SeekKind.LINE)
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                    Text(formatDuration(currentPos), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                    Text(formatDuration(duration), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SmallIconBtn(if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "مفضلة", if (isFavorite) accent else Color.White, onClick = onToggleFavorite)
+                    Box(Modifier.clip(RoundedCornerShape(8.dp)).border(1.5.dp, Color.White, RoundedCornerShape(8.dp)).clickable { onToggleMv() }.padding(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text("MV", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    SmallIconBtn(Icons.Rounded.QueueMusic, "القائمة", Color.White, onClick = onOpenQueue)
+                    SmallIconBtn(Icons.Rounded.SkipPrevious, "السابق", Color.White, size = 46.dp, iconSize = 32.dp, onClick = onPrevious)
+                    ThemedPlayButton(isPlaying = isPlaying, onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }, size = 54.dp)
+                    SmallIconBtn(Icons.Rounded.SkipNext, "التالي", Color.White, size = 46.dp, iconSize = 32.dp, onClick = onNext)
+                }
+            }
+        }
+    }
 }

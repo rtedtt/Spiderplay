@@ -63,12 +63,16 @@ import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 
 typealias ProgressMap = Map<String, Float>
 typealias ItemMap = Map<String, MediaItemModel>
 
 /** مرشحات سريعة للمكتبة. */
+enum class OnlineTab(val label: String) { ALL("الكل"), YOUTUBE("YouTube"), GOOGLE("Google"), SHORTS("Shorts") }
+
 enum class QuickFilter(val label: String) {
     ALL("الكل"), HQ("HD / 4K"), SHORT("قصير < 1د"), LONG("طويل > 10د"), UNSEEN("غير مُشاهد")
 }
@@ -127,6 +131,22 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
     val onlineItems = HashMap<String, MediaItemModel>()
     private var onlineRetry = 0
     var showShorts by mutableStateOf(false)
+    var onlineTab by mutableStateOf(OnlineTab.ALL)
+    var onlineNext by mutableStateOf<String?>(null)
+    var onlineLoadingMore by mutableStateOf(false)
+    var onlineShorts by mutableStateOf<List<OnlineTrack>>(emptyList())
+    var webQuery by mutableStateOf("")
+    var webDetectedId by mutableStateOf<String?>(null)
+    var dlSheetTrack by mutableStateOf<OnlineTrack?>(null)
+    var dlOptions by mutableStateOf<DownloadOptions?>(null)
+    var dlOptionsLoading by mutableStateOf(false)
+    var wifiOnly by mutableStateOf(prefs.getInt("wifi_only", 0) == 1)
+    var autoOpenPlayer by mutableStateOf(prefs.getInt("auto_open_player", 1) == 1)
+    private val downloadJobs = HashMap<String, Job>()
+    private val dlMutex = Mutex()
+    var volumePct by mutableIntStateOf(100)
+    var volumeHudVisible by mutableStateOf(false)
+    private var hudJob: Job? = null
     var barButtons by mutableStateOf((prefs.getString("bar_buttons", "rotate,lock,speed,audio") ?: "").split(",").filter { it.isNotBlank() }.take(4))
 
     // ───── بيانات المكتبة ─────
@@ -535,6 +555,7 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
     fun playItem(m: MediaItemModel, mv: Boolean = false) {
         val src = if (filteredMedia.any { it.uniqueKey == m.uniqueKey }) filteredMedia else visibleMedia
         playFrom(src.ifEmpty { listOf(m) }, m, mv)
+        if (!m.isVideo && autoOpenPlayer) showFullAudio = true   // صفحة الاستماع تفتح فوراً عند تشغيل أي أغنية
     }
 
     fun playAdjacent(step: Int) {
@@ -678,23 +699,81 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ───── الصوت 0–300%: حتى 100% صوت النظام، وما فوقها تضخيم LoudnessEnhancer ─────
+    fun currentVolumePct(): Int {
+        if (fx.loudness > 0.01f) return 100 + (fx.loudness * 200f).toInt()
+        val max = audioMgr.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        return (audioMgr.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) * 100f / max).toInt()
+    }
+
+    fun stepVolume(dir: Int) {
+        val cur = currentVolumePct()
+        val step = if (cur > 100 || (cur == 100 && dir > 0)) 10 else 7
+        setVolumePct((cur + dir * step).coerceIn(0, 300))
+    }
+
+    fun setVolumePct(pct: Int) {
+        val p = pct.coerceIn(0, 300)
+        val max = audioMgr.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+        if (p <= 100) {
+            fx.loudness = 0f
+            audioMgr.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, Math.round(p / 100f * max), 0)
+        } else {
+            audioMgr.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, max, 0)
+            fx.loudness = (p - 100) / 200f
+        }
+        loudnessGain = fx.loudness
+        commitFx()
+        volumePct = p
+        volumeHudVisible = true
+        hudJob?.cancel()
+        hudJob = viewModelScope.launch { delay(1500); volumeHudVisible = false }
+    }
+
     // ───── أونلاين ─────
     fun searchOnline(q: String) {
         val query = q.trim()
         if (query.isEmpty()) return
-        if (!YouTubeAudioEngine.isOnline(context)) { onlineOffline = true; return }
-        onlineOffline = false; onlineLoading = true; onlineError = null
+        // لصق رابط يوتيوب مباشرة: افتح نافذة التحميل
+        YouTubeAudioEngine.parseVideoId(query)?.let { openSheetForId(it); return }
         onlineHistory = (listOf(query) + onlineHistory.filter { it != query }).take(8)
         prefs.setString("yt_history", onlineHistory.joinToString("|"))
+        if (onlineTab == OnlineTab.GOOGLE) { webQuery = query; return }
+        if (!YouTubeAudioEngine.isOnline(context)) { onlineOffline = true; return }
+        onlineOffline = false; onlineLoading = true; onlineError = null
+        onlineResults = emptyList(); onlineNext = null; onlineShorts = emptyList()
         viewModelScope.launch {
-            val r = YouTubeAudioEngine.searchTracks(query)
-            onlineResults = r
+            val shortsOnly = onlineTab == OnlineTab.SHORTS
+            val p = YouTubeAudioEngine.search(query, if (shortsOnly) SearchFilter.SHORTS else SearchFilter.ALL)
+            onlineResults = p.tracks; onlineNext = p.next
+            if (onlineTab == OnlineTab.ALL) {
+                onlineShorts = runCatching { YouTubeAudioEngine.search(query, SearchFilter.SHORTS).tracks.filter { it.isShort }.take(12) }.getOrDefault(emptyList())
+            }
             onlineLoading = false
-            if (r.isEmpty()) onlineError = "لم نجد نتائج — تأكد من الاتصال أو جرّب كلمات أخرى"
+            if (p.tracks.isEmpty()) onlineError = "لم نجد نتائج — تأكد من الاتصال أو جرّب كلمات أخرى"
         }
     }
 
+    /** تصفح لا نهائي: يجلب الدفعة التالية بالـ continuation token. */
+    fun loadMoreOnline() {
+        val tok = onlineNext ?: return
+        if (onlineLoadingMore || onlineLoading) return
+        onlineLoadingMore = true
+        viewModelScope.launch {
+            val p = YouTubeAudioEngine.search(onlineQuery, if (onlineTab == OnlineTab.SHORTS) SearchFilter.SHORTS else SearchFilter.ALL, tok)
+            onlineResults = (onlineResults + p.tracks).distinctBy { it.videoId }
+            onlineNext = p.next
+            onlineLoadingMore = false
+        }
+    }
+
+    fun setOnlineTab(t: OnlineTab) {
+        onlineTab = t
+        if (t != OnlineTab.GOOGLE && onlineQuery.isNotBlank()) searchOnline(onlineQuery)
+    }
+
     fun clearOnlineHistory() { onlineHistory = emptyList(); prefs.setString("yt_history", "") }
+    fun removeOnlineHistory(q: String) { onlineHistory = onlineHistory.filter { it != q }; prefs.setString("yt_history", onlineHistory.joinToString("|")) }
 
     fun onlineIdOf(m: MediaItemModel?): String? =
         m?.takeIf { it.uri.scheme == "spiderolx" }?.uri?.schemeSpecificPart?.removePrefix("//")
@@ -705,34 +784,119 @@ class SpiderViewModel(app: Application) : AndroidViewModel(app) {
         models.forEach { onlineItems[it.uniqueKey] = it }
         val start = models.firstOrNull { onlineIdOf(it) == t.videoId } ?: t.toModel().also { onlineItems[it.uniqueKey] = it }
         playFrom(models.ifEmpty { listOf(start) }, start)
+        if (autoOpenPlayer) showFullAudio = true
     }
 
-    fun downloadOnline(t: OnlineTrack) {
-        if (downloadedIds.contains(t.videoId) || downloadProgress.containsKey(t.videoId)) return
-        if (!YouTubeAudioEngine.isOnline(context)) { toast("لا يوجد اتصال بالإنترنت"); return }
-        downloadProgress = downloadProgress + (t.videoId to 0f)
-        viewModelScope.launch {
-            val r = YouTubeAudioEngine.downloadTrack(context, t) { p -> downloadProgress = downloadProgress + (t.videoId to p) }
-            r.onSuccess { res ->
-                rawMedia = loadDeviceMedia(context)
-                val saved = rawMedia.firstOrNull { !it.isVideo && it.uri == res.uri }
-                if (saved != null) {
-                    prefs.setMetaOverride(saved.uniqueKey, MetaOverride(t.title, t.channel, res.coverPath))
-                    metaOverrides = prefs.getMetaOverrides()
-                }
-                downloadedIds = downloadedIds + t.videoId
-                prefs.setString("yt_downloaded", downloadedIds.joinToString("|"))
-                toast("تم التحميل ✓ — ستجده في تبويب «الموسيقى» ويعمل أوفلاين")
-            }.onFailure { toast("⚠️ تعذر التحميل: ${it.message ?: "خطأ غير معروف"}") }
-            downloadProgress = downloadProgress - t.videoId
+    fun playOnlineNext(t: OnlineTrack) {
+        val m = t.toModel(); onlineItems[m.uniqueKey] = m
+        if (exoPlayer.mediaItemCount == 0) playFrom(listOf(m), m) else { exoPlayer.addMediaItem(exoPlayer.currentMediaItemIndex + 1, toExo(m)); toast("سيُشغَّل بعد الحالي") }
+    }
+
+    fun queueOnline(t: OnlineTrack) {
+        val m = t.toModel(); onlineItems[m.uniqueKey] = m
+        if (exoPlayer.mediaItemCount == 0) playFrom(listOf(m), m) else { exoPlayer.addMediaItem(toExo(m)); toast("أُضيف لنهاية القائمة") }
+    }
+
+    fun copyText(text: String, msg: String = "تم النسخ") {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("spiderplay", text))
+        toast(msg)
+    }
+
+    fun shareLink(id: String) {
+        val i = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "https://youtu.be/$id") }
+        openIntentHook(Intent.createChooser(i, "مشاركة الرابط"))
+    }
+
+    fun shareMedia(m: MediaItemModel) {
+        val i = Intent(Intent.ACTION_SEND).apply {
+            type = if (m.isVideo) "video/*" else "audio/*"
+            putExtra(Intent.EXTRA_STREAM, m.uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+        openIntentHook(Intent.createChooser(i, "مشاركة"))
+    }
+
+    fun clipboardVideoId(): String? {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val text = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+        return YouTubeAudioEngine.parseVideoId(text)
+    }
+
+    // ───── نافذة التحميل ─────
+    fun downloadOnline(t: OnlineTrack) = openDownloadSheet(t)
+
+    fun openDownloadSheet(t: OnlineTrack) {
+        if (!YouTubeAudioEngine.isOnline(context)) { toast("لا يوجد اتصال بالإنترنت"); return }
+        dlSheetTrack = t; dlOptions = null; dlOptionsLoading = true
+        viewModelScope.launch {
+            dlOptions = runCatching { YouTubeAudioEngine.downloadOptions(t.videoId) }.getOrNull()
+            dlOptionsLoading = false
+            if (dlOptions == null) toast("تعذر جلب الصيغ المتاحة — حاول لاحقاً")
+        }
+    }
+
+    fun openSheetForId(id: String) {
+        if (!YouTubeAudioEngine.isOnline(context)) { toast("لا يوجد اتصال بالإنترنت"); return }
+        viewModelScope.launch {
+            val t = YouTubeAudioEngine.trackFromId(id)
+            if (t == null) toast("تعذر قراءة هذا الرابط") else {
+                onlineResults = listOf(t) + onlineResults.filter { it.videoId != id }
+                openDownloadSheet(t)
+            }
+        }
+    }
+
+    fun downloadWithOption(opt: DlOption) {
+        val t = dlSheetTrack ?: return
+        dlSheetTrack = null
+        prefs.setString("yt_last_fmt", if (opt.isVideo) "v" else "a")
+        enqueueDownload(t, opt)
+    }
+
+    private fun isMetered(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        return cm.isActiveNetworkMetered
+    }
+
+    /** تحميل بالتتابع (واحد في كل مرة) مع إمكانية الإلغاء. التقدم 0 = في الانتظار. */
+    fun enqueueDownload(t: OnlineTrack, opt: DlOption) {
+        if (downloadProgress.containsKey(t.videoId)) { toast("هذا المقطع قيد التحميل"); return }
+        if (wifiOnly && isMetered()) { toast("التحميل عبر Wi-Fi فقط مفعّل في الإعدادات"); return }
+        downloadProgress = downloadProgress + (t.videoId to 0f)
+        val job = viewModelScope.launch {
+            dlMutex.withLock {
+                val r = YouTubeAudioEngine.downloadOption(context, t, opt) { p -> downloadProgress = downloadProgress + (t.videoId to p.coerceAtLeast(0.02f)) }
+                r.onSuccess { res ->
+                    rawMedia = loadDeviceMedia(context)
+                    if (!opt.isVideo) {
+                        val saved = rawMedia.firstOrNull { !it.isVideo && it.uri == res.uri }
+                        if (saved != null) {
+                            prefs.setMetaOverride(saved.uniqueKey, MetaOverride(t.title, t.channel, res.coverPath))
+                            metaOverrides = prefs.getMetaOverrides()
+                        }
+                    }
+                    downloadedIds = downloadedIds + t.videoId
+                    prefs.setString("yt_downloaded", downloadedIds.joinToString("|"))
+                    toast(if (opt.isVideo) "تم تحميل الفيديو ✓ — في Movies/SpiderPlay" else "تم تحميل الصوت ✓ — في Music/SpiderPlay")
+                }.onFailure { if (it !is kotlinx.coroutines.CancellationException) toast("⚠️ تعذر التحميل: ${it.message ?: "خطأ غير معروف"}") }
+            }
+            downloadProgress = downloadProgress - t.videoId
+            downloadJobs.remove(t.videoId)
+        }
+        downloadJobs[t.videoId] = job
+    }
+
+    fun cancelDownload(id: String) {
+        downloadJobs[id]?.cancel(); downloadJobs.remove(id)
+        downloadProgress = downloadProgress - id
+        toast("أُلغي التحميل")
     }
 
     /** تحميل المقطع الأونلاين الجاري تشغيله (زر داخل المشغل). */
     fun downloadCurrentOnline() {
         val m = currentItem ?: return
         val id = onlineIdOf(m) ?: return
-        downloadOnline(OnlineTrack(id, m.title, m.subtitle, formatDuration(m.durationMs), m.durationMs, m.albumArtUri?.toString() ?: "https://i.ytimg.com/vi/$id/mqdefault.jpg"))
+        openDownloadSheet(OnlineTrack(id, m.title, m.subtitle, formatDuration(m.durationMs), m.durationMs, m.albumArtUri?.toString() ?: "https://i.ytimg.com/vi/$id/mqdefault.jpg"))
     }
 
     fun setStreamQuality(ord: Int) {

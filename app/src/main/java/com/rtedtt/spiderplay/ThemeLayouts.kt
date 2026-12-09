@@ -214,7 +214,7 @@ fun ThemedBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modif
                     Box(
                         Modifier.size(46.dp).clip(CircleShape)
                             .background(if (active) s.primary.copy(alpha = 0.22f) else Color.Transparent)
-                            .clickable { haptic(); onSelect(idx) },
+                            .themedPress(selectedIndex == idx) { haptic(); onSelect(idx) },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -239,7 +239,7 @@ fun ThemedBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modif
                         .clip(CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp))
                         .background(if (active) s.primary.copy(alpha = 0.18f) else Color.Transparent)
                         .border(1.dp, if (active) s.primary else Color.White.copy(alpha = 0.1f), CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp))
-                        .clickable { haptic(); onSelect(idx) }
+                        .themedPress(selectedIndex == idx) { haptic(); onSelect(idx) }
                         .padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -258,7 +258,7 @@ fun ThemedBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modif
             navItems.forEachIndexed { idx, p ->
                 val active = selectedIndex == idx
                 Column(
-                    Modifier.weight(1f).clickable { haptic(); onSelect(idx) },
+                    Modifier.weight(1f).themedPress(selectedIndex == idx) { haptic(); onSelect(idx) },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(
@@ -288,7 +288,7 @@ fun ThemedBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modif
             navItems.forEachIndexed { idx, p ->
                 val active = selectedIndex == idx
                 Column(
-                    Modifier.weight(1f).clickable { haptic(); onSelect(idx) }.padding(vertical = 4.dp),
+                    Modifier.weight(1f).themedPress(selectedIndex == idx) { haptic(); onSelect(idx) }.padding(vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(p.first, p.second, tint = if (active) Color.White else Color.White.copy(alpha = 0.45f), modifier = Modifier.size(22.dp))
@@ -308,7 +308,7 @@ fun ThemedBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modif
             navItems.forEachIndexed { idx, p ->
                 val active = selectedIndex == idx
                 Column(
-                    Modifier.weight(1f).clickable { haptic(); onSelect(idx) },
+                    Modifier.weight(1f).themedPress(selectedIndex == idx) { haptic(); onSelect(idx) },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(p.first, p.second, tint = if (active) s.primary else Color.White.copy(alpha = 0.55f), modifier = Modifier.size(23.dp))
@@ -336,11 +336,11 @@ fun ThemedBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modif
                                 .clip(CircleShape)
                                 .background(Brush.radialGradient(listOf(s.secondary, s.primary, Color(0xFF7A1410))))
                                 .border(if (active) 2.dp else 1.dp, Color.White.copy(alpha = if (active) 0.9f else 0.4f), CircleShape)
-                                .clickable { haptic(); onSelect(idx) },
+                                .themedPress(selectedIndex == idx) { haptic(); onSelect(idx) },
                             contentAlignment = Alignment.Center
                         ) { Icon(p.first, p.second, tint = Color.White, modifier = Modifier.size(28.dp)) }
                     } else {
-                        Box(Modifier.size(44.dp).clickable { haptic(); onSelect(idx) }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(44.dp).themedPress(selectedIndex == idx) { haptic(); onSelect(idx) }, contentAlignment = Alignment.Center) {
                             Icon(p.first, p.second, tint = if (active) s.secondary else Color.White.copy(alpha = 0.7f), modifier = Modifier.size(if (active) 26.dp else 23.dp))
                         }
                     }
@@ -358,7 +358,7 @@ fun ThemedBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modif
             navItems.forEachIndexed { idx, p ->
                 val active = selectedIndex == idx
                 Column(
-                    Modifier.weight(1f).clickable { haptic(); onSelect(idx) },
+                    Modifier.weight(1f).themedPress(selectedIndex == idx) { haptic(); onSelect(idx) },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(
@@ -384,7 +384,7 @@ fun ThemedBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modif
                         Modifier.weight(if (active) 2.1f else 1f).height(42.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(if (active) s.primary else Color.Transparent)
-                            .clickable { haptic(); onSelect(idx) },
+                            .themedPress(selectedIndex == idx) { haptic(); onSelect(idx) },
                         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(p.first, p.second, tint = if (active) Color(0xFF03241B) else Color.White.copy(alpha = 0.7f), modifier = Modifier.size(22.dp))
@@ -407,7 +407,7 @@ fun ThemedBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modif
                     Box(
                         Modifier.size(if (active) 46.dp else 40.dp).clip(CircleShape)
                             .background(if (active) Brush.linearGradient(listOf(s.primary, s.secondary)) else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent)))
-                            .clickable { haptic(); onSelect(idx) },
+                            .themedPress(selectedIndex == idx) { haptic(); onSelect(idx) },
                         contentAlignment = Alignment.Center
                     ) { Icon(p.first, p.second, tint = if (active) Color(0xFF032B38) else Color.White.copy(alpha = 0.75f), modifier = Modifier.size(24.dp)) }
                 }
@@ -432,7 +432,7 @@ fun ThemedBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modif
                                 if (active) Brush.verticalGradient(listOf(Color(0xFF141925), Color(0xFF222A3A)))
                                 else Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
                             )
-                            .clickable { haptic(); onSelect(idx) },
+                            .themedPress(selectedIndex == idx) { haptic(); onSelect(idx) },
                         contentAlignment = Alignment.Center
                     ) { Icon(p.first, p.second, tint = if (active) s.primary else Color.White.copy(alpha = 0.55f), modifier = Modifier.size(23.dp)) }
                 }
@@ -449,7 +449,7 @@ fun ThemedBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modif
             navItems.forEachIndexed { idx, p ->
                 val active = selectedIndex == idx
                 Column(
-                    Modifier.weight(1f).clickable { haptic(); onSelect(idx) }.padding(vertical = 2.dp),
+                    Modifier.weight(1f).themedPress(selectedIndex == idx) { haptic(); onSelect(idx) }.padding(vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(Modifier.size(width = if (active) 22.dp else 0.dp, height = 2.dp).background(s.primary))

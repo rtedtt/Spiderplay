@@ -106,6 +106,16 @@ class MainActivity : ComponentActivity() {
         pendingShortcut = intent.getStringExtra("spider_shortcut")
     }
 
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val up = event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP
+        val down = event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN
+        if ((up || down) && vm.currentItem != null && (vm.isPlaying || vm.showVideoOverlay || vm.showFullAudio)) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) vm.stepVolume(if (up) 1 else -1)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onPause() {
         runCatching { vm.persistResume() }
         super.onPause()
@@ -213,10 +223,11 @@ fun SpiderPlayRoot(vm: SpiderViewModel, shortcut: String?, onShortcutConsumed: (
 
         // ───── زر الرجوع ─────
         val inTreeSub = tab == LibTab.FOLDERS && treeMode && treeDir != storageRoot()
-        val shouldIntercept = showShorts || showOnline || showDrive || showVideoOverlay || showFullAudio || selectionMode || inTreeSub ||
+        val shouldIntercept = showSettings || showShorts || showOnline || showDrive || showVideoOverlay || showFullAudio || selectionMode || inTreeSub ||
             selectedFolder != null || selectedPlaylist != null || tab != LibTab.ALL || searchInput.isNotBlank()
         BackHandler(enabled = shouldIntercept) {
             when {
+                showSettings -> showSettings = false
                 showShorts -> closeShorts()
                 showDrive -> showDrive = false
                 showVideoOverlay -> { exoPlayer.pause(); showVideoOverlay = false }
@@ -240,21 +251,11 @@ fun SpiderPlayRoot(vm: SpiderViewModel, shortcut: String?, onShortcutConsumed: (
                     val shortsList = remember(visibleMedia) { visibleMedia.filter { it.isShort } }
                     ShortsScreen(
                         items = shortsList, exoPlayer = exoPlayer, isPlaying = isPlaying, currentPos = currentPos, duration = duration,
-                        favorites = favorites, onFav = { toggleFavorite(it) }, onClose = { closeShorts() }
+                        favorites = favorites, onFav = { toggleFavorite(it) }, onQueue = { showQueue = true }, onShare = { shareMedia(it) }, onClose = { closeShorts() }
                     )
                 }
                 showOnline && !showFullAudio -> Box(Modifier.fillMaxSize()) {
-                    OnlineMusicScreen(
-                        query = onlineQuery, onQueryChange = { onlineQuery = it }, onSearch = { searchOnline(it) },
-                        results = onlineResults, loading = onlineLoading, error = onlineError,
-                        offline = onlineOffline || (!YouTubeAudioEngine.isOnline(context) && onlineResults.isEmpty()),
-                        history = onlineHistory, onClearHistory = { clearOnlineHistory() },
-                        downloadedIds = downloadedIds, downloadProgress = downloadProgress,
-                        playingId = onlineIdOf(cur), kbps = StreamQuality.entries[streamQualityOrd].kbps,
-                        onPlay = { playOnline(it) }, onDownload = { downloadOnline(it) },
-                        onGoLibrary = { showOnline = false; onlineOffline = false; tab = LibTab.MUSIC },
-                        onClose = { showOnline = false }
-                    )
+                    OnlineMusicScreen(vm = vm, onGoLibrary = { showOnline = false; onlineOffline = false; tab = LibTab.MUSIC }, onClose = { showOnline = false })
                     if (cur != null && !cur.isVideo) {
                         AudioMiniPlayer(
                             item = cur, isPlaying = isPlaying, progress = if (duration > 0) currentPos.toFloat() / duration else 0f,
@@ -270,6 +271,8 @@ fun SpiderPlayRoot(vm: SpiderViewModel, shortcut: String?, onShortcutConsumed: (
                     onVoice = { startVoice(true) }, onClose = { showDrive = false }
                 )
                 showVideoOverlay && cur != null -> FullScreenVideoPlayer(
+                    onOpenQueue = { showQueue = true },
+                    onShare = { shareMedia(cur) },
                     exoPlayer = exoPlayer, item = cur, prefs = prefs, isPlaying = isPlaying, currentPos = currentPos,
                     duration = duration, speed = playbackSpeed, isFavorite = favorites.contains(cur.uniqueKey),
                     onToggleFavorite = { favorites = prefs.toggleFavorite(cur.uniqueKey) },
@@ -357,8 +360,29 @@ fun SpiderPlayRoot(vm: SpiderViewModel, shortcut: String?, onShortcutConsumed: (
                     onRestore = { backupOpen.launch(arrayOf("application/json", "text/plain", "*/*")) },
                     onGrantAllFiles = { allFilesLauncher.launch(allFilesAccessIntent(context)) }
                 )
+                if (volumeHudVisible) VolumeHud(volumePct, Modifier.align(Alignment.TopCenter)) { setVolumePct(100) }
                 if (showSplash) GlassSplash { showSplash = false }
             }
+        }
+    }
+}
+
+
+/** شريط الصوت المخصص (0–300%) الذي يظهر عند ضغط أزرار الصوت. */
+@Composable
+fun VolumeHud(pct: Int, modifier: Modifier = Modifier, onReset: () -> Unit = {}) {
+    val s = LocalSpider.current
+    val boosted = pct > 100
+    GlassCard(modifier.statusBarsPadding().padding(top = 10.dp).widthIn(max = 340.dp).fillMaxWidth(0.82f), cornerRadius = 26.dp, fillAlpha = 0.3f, solidBackdrop = true, onClick = onReset) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (pct == 0) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, null, tint = if (boosted) Color(0xFFFFB347) else s.primary)
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.weight(1f).height(8.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.15f))) {
+                Box(Modifier.fillMaxWidth((pct / 300f).coerceIn(0.01f, 1f)).fillMaxHeight().background(if (boosted) Color(0xFFFFB347) else s.primary))
+                Box(Modifier.fillMaxWidth(1f / 3f).fillMaxHeight().padding(end = 1.dp), contentAlignment = Alignment.CenterEnd) { Box(Modifier.width(2.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.6f))) }
+            }
+            Spacer(Modifier.width(10.dp))
+            Text("$pct%", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.widthIn(min = 44.dp))
         }
     }
 }

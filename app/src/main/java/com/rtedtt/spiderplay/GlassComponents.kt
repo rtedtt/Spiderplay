@@ -645,7 +645,9 @@ data class SettingsUi(
     val streamQuality: Int = 1,
     val cacheMb: Long = 0L,
     val lockedFolders: List<String> = emptyList(),
-    val barButtons: List<String> = listOf("rotate", "lock", "speed", "audio")
+    val barButtons: List<String> = listOf("rotate", "lock", "speed", "audio"),
+    val wifiOnly: Boolean = false,
+    val autoOpen: Boolean = true
 )
 
 class SettingsCallbacks(
@@ -671,7 +673,9 @@ class SettingsCallbacks(
     val onStreamQuality: (Int) -> Unit = {},
     val onClearCache: () -> Unit = {},
     val onUnlockFolder: (String) -> Unit = {},
-    val onBarButtons: (List<String>) -> Unit = {}
+    val onBarButtons: (List<String>) -> Unit = {},
+    val onWifiOnly: (Boolean) -> Unit = {},
+    val onAutoOpen: (Boolean) -> Unit = {}
 )
 
 @Composable

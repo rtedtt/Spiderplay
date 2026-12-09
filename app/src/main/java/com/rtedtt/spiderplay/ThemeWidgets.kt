@@ -6,7 +6,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.collectIsPressedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -348,4 +353,54 @@ fun RingArt(item: MediaItemModel, progress: Float, size: Dp, modifier: Modifier 
         }
         MediaThumbnailBox(item, Modifier.size(ringSide * 0.76f).clip(CircleShape), 400, 512)
     }
+}
+
+
+/**
+ * ضغط متحرك يختلف حسب عائلة الثيم (يتوقف تلقائياً مع AMOLED أو توفير البطارية):
+ * زجاجي: نابض مرن + لمعان • نيون: خاطف + نبضة توهج • كلاسيكي/ملكي: EaseOutCubic + حد متدرج • ناعم/محيط: انغماس للداخل.
+ */
+fun Modifier.themedPress(active: Boolean = false, onClick: () -> Unit): Modifier = composed {
+    val s = LocalSpider.current
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val on = !(s.saver || s.amoled)
+    val th = s.theme
+    val neon = th == SpiderLayoutTheme.CYBER_DECK || th == SpiderLayoutTheme.NEON_MAGENTA
+    val soft = th == SpiderLayoutTheme.NEUMORPH_MINIMAL || th == SpiderLayoutTheme.OCEAN_ABYSS
+    val classic = th == SpiderLayoutTheme.MIDNIGHT_GOLD || th == SpiderLayoutTheme.EMERALD_VELVET ||
+        th == SpiderLayoutTheme.AMBER_STUDIO || th == SpiderLayoutTheme.CLASSIC_VINYL
+    val target = if (pressed && on) (if (soft) 0.96f else if (neon) 0.97f else if (classic) 0.98f else 0.95f) else 1f
+    val scale by animateFloatAsState(
+        target,
+        animationSpec = when {
+            neon -> tween(70, easing = LinearEasing)
+            classic -> tween(180, easing = CubicBezierEasing(0.215f, 0.61f, 0.355f, 1f))   // EaseOutCubic
+            soft -> tween(240, easing = FastOutSlowInEasing)
+            else -> spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
+        },
+        label = "press"
+    )
+    val glowAnim = if (active && on) {
+        val tr = rememberInfiniteTransition(label = "pulse")
+        tr.animateFloat(
+            0.25f, 1f,
+            infiniteRepeatable(tween(if (neon) 700 else 1600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "glow"
+        ).value
+    } else 0f
+    val primary = s.primary
+    val secondary = s.secondary
+    this
+        .graphicsLayer { scaleX = scale; scaleY = scale; if (soft && pressed && on) alpha = 0.9f }
+        .drawBehind {
+            if (glowAnim > 0f) {
+                val c = if (classic) secondary else primary
+                val w = if (neon) 2.5.dp.toPx() * glowAnim + 1f else 1.5.dp.toPx()
+                drawRoundRect(
+                    c.copy(alpha = if (neon) glowAnim else 0.25f + 0.35f * glowAnim),
+                    cornerRadius = CornerRadius(14.dp.toPx()), style = Stroke(w)
+                )
+            }
+        }
+        .clickable(interactionSource = src, indication = null, onClick = onClick)
 }
