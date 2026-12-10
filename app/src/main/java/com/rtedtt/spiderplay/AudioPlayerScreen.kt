@@ -403,7 +403,8 @@ fun FullScreenAudioPlayer(
                 theme.player == PlayerKind.LAYERED || theme.player == PlayerKind.WIDE || theme == SpiderLayoutTheme.NOIR_VINYL
             val coverColor = if (!spider.amoled && theme != SpiderLayoutTheme.CINEMA_DARK) rememberCoverColor(item) else null
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val compact = maxHeight < 660.dp
+                val screenH = maxHeight
+                val compact = screenH < 660.dp
                 // تدرج لوني ديناميكي من ألوان الغلاف نفسه
                 if (coverColor != null && !spider.saver) {
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(coverColor.copy(alpha = 0.60f), coverColor.copy(alpha = 0.22f), Color.Transparent))))
@@ -607,12 +608,12 @@ fun FullScreenAudioPlayer(
                         )
                     )
                     if (!compact) {
-                        if (theme == SpiderLayoutTheme.CLASSIC_VINYL && maxHeight > 760.dp) {
+                        if (theme == SpiderLayoutTheme.CLASSIC_VINYL && screenH > 760.dp) {
                             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 VuMeter(isPlaying, Modifier.size(width = 130.dp, height = 52.dp), 1)
                                 VuMeter(isPlaying, Modifier.size(width = 130.dp, height = 52.dp), 5)
                             }
-                        } else if (theme.player != PlayerKind.VINYL && maxHeight > 700.dp) {
+                        } else if (theme.player != PlayerKind.VINYL && screenH > 700.dp) {
                             LiveVisualizer(isPlaying, Modifier.fillMaxWidth().padding(top = 2.dp).height(28.dp))
                         }
                     }

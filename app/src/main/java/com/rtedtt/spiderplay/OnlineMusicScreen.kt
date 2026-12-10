@@ -2,6 +2,7 @@
 
 package com.rtedtt.spiderplay
 
+import androidx.compose.foundation.verticalScroll
 import android.Manifest
 import android.app.PictureInPictureParams
 import android.content.Context
