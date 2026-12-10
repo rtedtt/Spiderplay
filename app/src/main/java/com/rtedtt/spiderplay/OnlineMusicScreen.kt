@@ -117,7 +117,7 @@ fun OnlineMusicScreen(vm: SpiderViewModel, onGoLibrary: () -> Unit, onClose: () 
             }
             // تبويبات علوية
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OnlineTab.entries.forEach { t -> GlassCategoryPill(t.label, vm.onlineTab == t) { vm.setOnlineTab(t) } }
+                OnlineTab.entries.forEach { t -> GlassCategoryPill(t.label, vm.onlineTab == t) { vm.selectOnlineTab(t) } }
             }
             // شريط البحث (يقبل لصق أي رابط)
             GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp), cornerRadius = 26.dp, fillAlpha = 0.2f) {
